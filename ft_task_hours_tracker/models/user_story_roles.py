@@ -80,7 +80,9 @@ class ProjectTask(models.Model):
             return
         field = ROLE_OWNERS.get(role)
         if not field:
-            raise UserError(_('User Story time requires a Dev, QA, PM, TL or BA job position.'))
+            # Any other position (Marketing, Sales, HR, no position ...) logs
+            # time freely and claims no role on the story.
+            return
         # Serialize competing first entries and batch imports on this task.
         self.env.cr.execute('SELECT id FROM project_task WHERE id = %s FOR UPDATE', [task.id])
         task.invalidate_recordset(list(ROLE_OWNERS.values()))
