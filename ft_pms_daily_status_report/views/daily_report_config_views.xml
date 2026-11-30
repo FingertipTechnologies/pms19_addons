@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- One line per e-mail report, created with default job roles. -->
+    <function model="ft.pms.daily.report.config" name="_ensure_all"/>
+
+    <record id="view_daily_report_config_list" model="ir.ui.view">
+        <field name="name">ft.pms.daily.report.config.list</field>
+        <field name="model">ft.pms.daily.report.config</field>
+        <field name="arch" type="xml">
+            <list editable="bottom" create="false" delete="false">
+                <field name="sequence" widget="handle"/>
+                <field name="report_type" readonly="1"/>
+                <field name="active" widget="boolean_toggle"/>
+                <field name="to_user_ids" widget="many2many_tags" options="{'no_create': True}"/>
+                <field name="job_ids" widget="many2many_tags" options="{'no_create': True}"/>
+                <field name="cc_user_ids" widget="many2many_tags" options="{'no_create': True}"/>
+                <field name="cc_project_managers" optional="show"/>
+                <field name="extra_cc" optional="show"/>
+                <field name="recipient_count"/>
+                <button name="action_reset_defaults" type="object" string="Reset"
+                        icon="fa-undo" title="Reset to the default job roles"
+                        confirm="Reset the recipients of this report to the defaults?"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="action_daily_report_config" model="ir.actions.act_window">
+        <field name="name">Daily E-mail Recipients</field>
+        <field name="res_model">ft.pms.daily.report.config</field>
+        <field name="view_mode">list</field>
+        <field name="context">{'active_test': False}</field>
+        <field name="help" type="html">
+            <p>One consolidated e-mail is sent per report and day: to the "To" users, with every
+               employee of the CC job roles and the CC users in copy.</p>
+        </field>
+    </record>
+
+    <menuitem id="menu_daily_report_config" name="Daily E-mail Recipients"
+              parent="project.menu_project_config" action="action_daily_report_config"
+              groups="project.group_project_manager" sequence="96"/>
+</odoo>

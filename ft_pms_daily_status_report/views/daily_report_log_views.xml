@@ -12,10 +12,13 @@
                             groups="project.group_project_manager"/>
                 </header>
                 <field name="report_date"/>
-                <field name="user_id" widget="many2one_avatar_user"/>
-                <field name="email" optional="show"/>
-                <field name="implementation_count" optional="show"/>
-                <field name="amc_task_count" optional="show"/>
+                <field name="report_type"/>
+                <field name="email_to" optional="show"/>
+                <field name="email_cc" optional="hide"/>
+                <field name="is_test" optional="show"/>
+                <field name="user_id" widget="many2one_avatar_user" optional="hide"/>
+                <field name="implementation_count" optional="hide"/>
+                <field name="amc_task_count" optional="hide"/>
                 <field name="state" widget="badge"
                        decoration-success="state == 'sent'"
                        decoration-warning="state == 'queued'"
@@ -43,9 +46,12 @@
                 <sheet>
                     <group>
                         <group>
-                            <field name="user_id" widget="many2one_avatar_user"/>
-                            <field name="email"/>
                             <field name="report_date"/>
+                            <field name="report_type"/>
+                            <field name="email_to"/>
+                            <field name="email_cc"/>
+                            <field name="is_test" invisible="not is_test"/>
+                            <field name="user_id" widget="many2one_avatar_user" invisible="not user_id"/>
                         </group>
                         <group>
                             <field name="mail_id"/>
@@ -78,6 +84,7 @@
             <search>
                 <field name="user_id"/>
                 <field name="report_date"/>
+                <field name="report_type"/>
                 <filter name="failed" string="Failed" domain="[('state', '=', 'failed')]"/>
                 <filter name="queued" string="Queued" domain="[('state', '=', 'queued')]"/>
                 <filter name="sent" string="Sent" domain="[('state', '=', 'sent')]"/>
@@ -86,6 +93,7 @@
                         domain="[('report_date', '=', context_today().strftime('%Y-%m-%d'))]"/>
                 <group>
                     <filter name="group_date" string="Report Date" context="{'group_by': 'report_date:day'}"/>
+                    <filter name="group_type" string="Report" context="{'group_by': 'report_type'}"/>
                     <filter name="group_user" string="Recipient" context="{'group_by': 'user_id'}"/>
                     <filter name="group_state" string="Status" context="{'group_by': 'state'}"/>
                 </group>
@@ -100,7 +108,7 @@
         <field name="search_view_id" ref="view_daily_report_log_search"/>
         <field name="help" type="html">
             <p class="o_view_nocontent_smiling_face">No daily status report has been sent yet</p>
-            <p>One line per recipient and day is logged when the daily Implementation / AMC status e-mail is sent (cron "PMS: Send Daily Implementation and AMC Reports" or Project &gt; Configuration &gt; Send Daily Status Report).</p>
+            <p>One line per report and day is logged when a daily e-mail is sent (cron "PMS: Send Daily Implementation and AMC Reports" or Project &gt; Configuration &gt; Send Daily Status Report).</p>
         </field>
     </record>
 

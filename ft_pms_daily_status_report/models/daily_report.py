@@ -3,6 +3,9 @@ import logging
 from collections import defaultdict
 from datetime import datetime
 
+import pytz
+from dateutil.relativedelta import relativedelta
+
 from odoo import _, api, fields, models, Command
 from odoo.tools.misc import format_date
 
@@ -10,26 +13,43 @@ _logger = logging.getLogger(__name__)
 
 LOG_MODEL = 'ft.pms.daily.report.log'
 
-IMPL_HEADERS = ['Project', 'Project Manager', 'Technical Lead', 'Current Stage',
-                'Days Worked', 'Overdue Days', 'Overdue Stages']
-AMC_HEADERS = ['Project', 'Task', 'Assignees', 'Stage', 'Original Deadline',
-               'Current Deadline', 'Total Days', 'Overdue Days']
+# One consolidated e-mail per day and report type. Each type has a
+# ``_build_<type>`` method returning the payload of ONE consolidated e-mail.
+REPORT_TYPES = [
+    ('implementation', 'Implementation Project Insights'),
+    ('support', 'Support Project Insights'),
+    ('development', 'Development Team Insights'),
+    ('qa', 'Quality Assurance Insights'),
+    ('sales', 'Sales Insights'),
+    ('trainee', 'Trainee Performance'),
+    ('marketing', 'Marketing Insights'),
+    ('resource_plan', 'Resource Plan Analysis'),
+    ('timesheet', 'Timesheet Report'),
+]
+# Always in CC of every daily e-mail, whatever the recipient configuration.
+MANDATORY_CC = ('shebin@fingertipplus.com',)
+CONFIG_MODEL = 'ft.pms.daily.report.config'
+BUG_FIX_RED_PCT = 10      # Bug fix % above this is highlighted
+UTILISATION_MONTHS = 6    # current month to date + the five before it
+
+
+def month_start(day):
+    return day.replace(day=1)
 
 
 class FtPmsDailyReport(models.AbstractModel):
-    """Builds and sends the daily Implementation + AMC status e-mail.
+    """Builds and sends the daily PMS e-mails (see REPORT_TYPES).
 
-    The figures are NOT computed here: the Implementation section is
-    ft.project.stage.line.get_dashboard_matrix (the "Implementation Stages"
-    matrix of the Project Dashboard) and the AMC section is
-    ft.amc.overdue.dashboard.get_dashboard_data (the "AMC Task Overdue"
-    table), both called with their dashboard defaults (closed projects /
-    completed tasks excluded), so the e-mail always agrees with the boards.
-    Both providers run under sudo so the content never depends on who
-    triggers the send (the cron runs as OdooBot).
+    Every e-mail is a list of tables built here and rendered by the single
+    generic ``email_body`` template. The Implementation stage figures come
+    from ft.project.stage.line.get_dashboard_matrix and the AMC task rows
+    from ft.amc.overdue.dashboard.get_dashboard_data, both with their
+    dashboard defaults (closed projects / completed tasks excluded), so the
+    e-mails agree with the boards. Everything runs under sudo so the content
+    never depends on who triggers the send (the cron runs as OdooBot).
     """
     _name = 'ft.pms.daily.report'
-    _description = 'PMS Daily Implementation and AMC Status Report'
+    _description = 'PMS Daily Insight E-mails'
 
     # ------------------------------------------------------------------
     # Context helpers
@@ -56,13 +76,6 @@ class FtPmsDailyReport(models.AbstractModel):
     @api.model
     def _task_url(self, project_id, task_id):
         return "%s/odoo/project/%s/tasks/%s" % (self._base_url(), project_id, task_id)
-
-    @api.model
-    def _recipient_users(self, project):
-        """Project Manager only (internal, active users)."""
-        return project.user_id.filtered(
-            lambda u: u.active and not u.share
-        )
 
     # ------------------------------------------------------------------
     # Data (reused from the dashboards)
@@ -98,6 +111,15 @@ class FtPmsDailyReport(models.AbstractModel):
             overdue_cells.sort(key=lambda kc: (stage_seq.get(kc[0], 0), kc[0]))
             current_key = (str(data['current_stage_id'])
                            if data['current_stage_id'] else '')
+            # Next Target Date: planned date of the first stage after the
+            # current one that the project has not reached yet.
+            upcoming = sorted(
+                (stage_seq.get(key, 0), cell['planned_date'])
+                for key, cell in data['cells'].items()
+                if cell.get('planned_date') and not cell.get('reached')
+                and not cell.get('actual_entry_date')
+                and (current_seq is None or stage_seq.get(key, 0) > current_seq))
+            next_target = fields.Date.to_date(upcoming[0][1]) if upcoming else None
             rows[project] = {
                 'project_id': project.id,
                 'name': data['project_name'],
@@ -106,11 +128,20 @@ class FtPmsDailyReport(models.AbstractModel):
                 'tech_lead': project.technical_lead_id.name or '',
                 'current_stage': (stage_name.get(current_key)
                                   or project.stage_id.name or ''),
+                'next_target': (format_date(self.env, next_target)
+                                if next_target else ''),
                 'total_days_worked': data['total_days_worked'],
-                'total_overdue_days': data['total_overdue_days'],
+                # Overdue Days: the dashboard figure (delay of the stages
+                # already worked) or, when later, how long the project has
+                # been behind its plan - the days since the oldest planned
+                # date of a stage it has not reached. Never 0 next to a
+                # list of overdue stages.
+                'total_overdue_days': max(
+                    [data['total_overdue_days'] or 0]
+                    + [days for _key, days in overdue_cells]),
                 'is_overdue': bool(overdue_cells),
                 'overdue_stages': ', '.join(
-                    "%s %sd" % (stage_name.get(key, key), days)
+                    "%s · %s days" % (stage_name.get(key, key), days)
                     for key, days in overdue_cells),
             }
         return rows
@@ -141,85 +172,391 @@ class FtPmsDailyReport(models.AbstractModel):
         projects.fetch(['name', 'user_id', 'technical_lead_id'])
         return {project: by_project_id[project.id] for project in projects}
 
+    # ------------------------------------------------------------------
+    # Generic table helpers (every e-mail is a list of sections, each one a
+    # table of cells, rendered by the single ``email_body`` template)
+    # ------------------------------------------------------------------
     @api.model
-    def _build_payloads(self, users=None, report_date=None, company=None):
-        """One payload per recipient: {res.users: payload}.
+    def _cell(self, value, red=False, url=None, num=False, bg=None):
+        if value is None or value is False or value == '':
+            value = '—'
+        return {'v': value if isinstance(value, str) else str(value),
+                'red': bool(red), 'url': url, 'num': num, 'bg': bg}
 
-        Without ``users`` every PM / Technical Lead holding at least one
-        project in scope gets one. With ``users`` (wizard / retry) exactly
-        those users get one, each still limited to their own projects, even
-        when that leaves both sections empty.
-        """
+    @api.model
+    def _hours(self, value):
+        """12.50 -> '12.5', 12.00 -> '12'."""
+        text = ('%.2f' % (value or 0.0)).rstrip('0').rstrip('.')
+        return text or '0'
+
+    @api.model
+    def _section(self, key, title, headers, rows, note=None, total=None,
+                 row_red=None):
+        """``rows``/``total``: lists of _cell dicts; ``row_red``: one bool
+        per row (whole line highlighted)."""
+        return {'key': key, 'title': title, 'headers': headers, 'rows': rows,
+                'note': note, 'total': total,
+                'row_red': row_red or [False] * len(rows), 'attach': False}
+
+    @api.model
+    def _payload(self, report_type, report_date, intro, sections, limit,
+                 counts=None, cc_users=None):
+        """One consolidated e-mail. ``cc_users``: people of the report itself
+        (the Project Managers of the projects listed) put in CC on top of
+        the configured job roles."""
+        return {
+            'user_name': _("Team"),
+            'report_type': report_type,
+            'title': dict(REPORT_TYPES)[report_type],
+            'report_date': report_date,
+            'date_str': format_date(self.env, report_date),
+            'intro': intro,
+            'sections': sections,  # empty tables are shown as "No records."
+            'row_limit': limit,
+            'counts': counts or {},
+            'cc_users': cc_users or self.env['res.users'],
+            'legend': [],  # [(label, colour)] shown under the tables
+        }
+
+    @api.model
+    def _internal(self, users):
+        return users.filtered(lambda u: u.active and not u.share)
+
+    # ------------------------------------------------------------------
+    # Hours classification (Task Type / Task Status saved on the time entry)
+    # ------------------------------------------------------------------
+    @api.model
+    def _line_class(self, line, tz, developer=True):
+        """'story' / 'bug' / 'internal' / 'external' / 'pm' / 'tl' / 'qa' /
+        'other' for one time entry.
+
+        From the Task Type and Task Status captured on the entry when it was
+        logged. User Story: Working = user story hours, any other status =
+        bug fix hours (developers only; other roles' time on a user story is
+        user story time). Entries logged before the capture existed fall
+        back to the task's current type and the former bug-fix rule (logged
+        after the task's First Development Complete)."""
+        task = line.task_id
+        task_type = line.ft_entry_task_type or (task.task_type if task else False)
+        if task_type == 'user_story':
+            if not developer:
+                return 'story'
+            if line.ft_entry_stage_name:
+                working = line.ft_entry_stage_name.strip().lower() == 'working'
+                return 'story' if working else 'bug'
+            cutoff = task.ft_first_development_complete if task else False
+            if cutoff and line.create_date > cutoff and line.date >= (
+                    pytz.utc.localize(cutoff).astimezone(tz).date()):
+                return 'bug'
+            return 'story'
+        return {'internal_call': 'internal', 'external_call': 'external',
+                'pm_activity': 'pm', 'tl_activity': 'tl',
+                'testing': 'qa'}.get(task_type, 'other')
+
+    @api.model
+    def _developer_employee_ids(self):
+        return set(self.env['hr.employee'].sudo().with_context(active_test=False).search(
+            []).filtered(lambda e: self._job_bucket(
+                e.job_id, self._job_name(e)) == 'dev').ids)
+
+    # ------------------------------------------------------------------
+    # 1. Implementation Project Insights (every live Implementation project)
+    # ------------------------------------------------------------------
+    @api.model
+    def _collect_project_hours(self, projects, tz):
+        """{project.id: hours dict}, project to date. Every time entry is
+        counted once, in the class of _line_class."""
+        keys = ('story', 'bug', 'internal', 'external', 'other')
+        result = {p.id: dict({k: 0.0 for k in keys},
+                             estimated=p.estimated or 0.0, actual=0.0)
+                  for p in projects}
+        if not projects:
+            return result
+        developers = self._developer_employee_ids()
+        lines = self.env['account.analytic.line'].sudo().search(
+            [('project_id', 'in', projects.ids)])
+        for line in lines:
+            data = result[line.project_id.id]
+            hours = line.unit_amount or 0.0
+            kind = self._line_class(line, tz, line.employee_id.id in developers)
+            data['actual'] += hours
+            data[kind if kind in keys else 'other'] += hours
+        for data in result.values():
+            data['balance'] = data['estimated'] - data['actual']
+            data['bug_pct'] = (data['bug'] / data['story'] * 100.0
+                               if data['story'] else None)
+        return result
+
+    @api.model
+    def _collect_open_tickets(self, projects, today, tz):
+        """{project.id: [ticket rows]}: helpdesk tickets not yet resolved,
+        closed or cancelled."""
+        rows = defaultdict(list)
+        if not projects:
+            return rows
+        Ticket = self.env['ft.helpdesk.ticket'].sudo()
+        states = dict(Ticket._fields['state']._description_selection(self.env))
+        tickets = Ticket.search([
+            ('project_id', 'in', projects.ids),
+            ('state', 'not in', ('resolved', 'closed', 'cancelled')),
+        ])
+        for ticket in tickets:
+            due = (pytz.utc.localize(ticket.due_date).astimezone(tz).date()
+                   if ticket.due_date else None)
+            overdue = (today - due).days if due and due < today else 0
+            rows[ticket.project_id.id].append({
+                'no': ticket.ticket_no or str(ticket.id),
+                'project': ticket.project_id.name,
+                'name': ticket.name or '',
+                'assignee': ticket.assigned_user_id.name or '',
+                'state': states.get(ticket.state, ticket.state or ''),
+                'due': format_date(self.env, due) if due else '',
+                'overdue': overdue,
+            })
+        return rows
+
+    @api.model
+    def _build_implementation(self, report_date, company, limit):
+        cell, hours_of = self._cell, self._hours
+        tz = company._ft_daily_report_tz()
+        impl = self._collect_implementation()
+        Project = self.env['project.project'].sudo().with_context(active_test=False)
+        projects = Project.browse([p.id for p in impl])
+        hours = self._collect_project_hours(projects, tz)
+        tickets = self._collect_open_tickets(projects, report_date, tz)
+
+        rows = sorted(impl.values(), key=lambda r: (
+            not r['is_overdue'], -r['total_overdue_days'], r['name'].lower()))
+        ticket_rows = sorted(
+            (t for r in rows for t in tickets.get(r['project_id'], [])),
+            key=lambda t: (-t['overdue'], t['project'].lower(), t['no']))
+        overdue_projects = [r for r in rows if r['is_overdue']]
+        overdue_tickets = [t for t in ticket_rows if t['overdue']]
+        sections = [
+            self._section(
+                'implementation', _("Implementation projects"),
+                [_("Project"), _("Project manager"), _("Technical lead"),
+                 _("Current stage"), _("Next Target Date"), _("Days worked"),
+                 _("Overdue days"), _("Overdue stages")],
+                [[cell(r['name'], url=r['url']), cell(r['manager']),
+                  cell(r['tech_lead']), cell(r['current_stage']),
+                  cell(r['next_target']),
+                  cell(r['total_days_worked'], num=True),
+                  cell(r['total_overdue_days'], red=r['is_overdue'], num=True),
+                  cell(r['overdue_stages'], red=r['is_overdue'])]
+                 for r in rows]),
+            self._section(
+                'hours', _("Project hours"),
+                [_("Project"), _("Estimated h"), _("Actual h"), _("Balance h"),
+                 _("User story h"), _("Bug fix h"), _("Internal h"),
+                 _("External h"), _("Bug fix %")],
+                [[cell(r['name'], url=r['url']),
+                  cell(hours_of(h['estimated']), num=True),
+                  cell(hours_of(h['actual']), num=True),
+                  cell(hours_of(h['balance']), red=h['balance'] < 0, num=True),
+                  cell(hours_of(h['story']), num=True),
+                  cell(hours_of(h['bug']), num=True),
+                  cell(hours_of(h['internal']), num=True),
+                  cell(hours_of(h['external']), num=True),
+                  cell('%.1f%%' % h['bug_pct'] if h['bug_pct'] is not None else None,
+                       red=(h['bug_pct'] or 0) > BUG_FIX_RED_PCT, num=True)]
+                 for r in rows for h in [hours[r['project_id']]]],
+                note=_("Project-to-date actuals sum employee timesheets once "
+                       "per task, including bug fixes. Balance = estimate less "
+                       "actual hours. Bug fix %% = bug fix hours ÷ user story "
+                       "hours × 100; values above %s%% appear in red.",
+                       BUG_FIX_RED_PCT)),
+            self._section(
+                'tickets', _("Open tickets"),
+                [_("Ticket"), _("Project"), _("Summary"), _("Assignee"),
+                 _("Status"), _("Due date"), _("Overdue days")],
+                [[cell(t['no']), cell(t['project']), cell(t['name']),
+                  cell(t['assignee']), cell(t['state']), cell(t['due']),
+                  cell(t['overdue'], red=bool(t['overdue']), num=True)]
+                 for t in ticket_rows]),
+        ]
+        intro = _(
+            "%(projects)s implementation project(s): %(stages)s with an "
+            "overdue stage and %(tickets)s overdue ticket(s) out of %(open)s "
+            "open.",
+            projects=len(rows), stages=len(overdue_projects),
+            tickets=len(overdue_tickets), open=len(ticket_rows))
+        return self._payload(
+            'implementation', report_date, intro, sections, limit,
+            {'implementation_count': len(rows)},
+            cc_users=self._internal(projects.user_id))
+
+    # ------------------------------------------------------------------
+    # 2. Support Project Insights (PMs and Technical Leads of AMC projects)
+    # ------------------------------------------------------------------
+    @api.model
+    def _open_amc_projects(self):
+        """Active AMC projects that are not in the CLOSED stage: a closed
+        project is in no daily e-mail (same rule as Implementation)."""
+        projects = self.env['project.project'].sudo().search(
+            [('ft_project_type', '=', 'amc')])
+        closed = {stage.id: stage._ft_stage_key() == 'closed'
+                  for stage in projects.stage_id}
+        return projects.filtered(lambda p: not closed.get(p.stage_id.id))
+
+    @api.model
+    def _collect_support_utilisation(self, report_date):
+        """(month labels, rows, totals): actual timesheet hours of every
+        active AMC project for the current month to date and the five
+        months before it. EVERY AMC project of the project master is
+        listed, with zero for a month without time entries, so that inactive
+        AMC projects are visible."""
+        months = [month_start(report_date) - relativedelta(months=i)
+                  for i in range(UTILISATION_MONTHS)]
+        labels = [m.strftime('%b') for m in months]
+        labels[0] = _("%s MTD", labels[0])
+        projects = self._open_amc_projects()
+        Line = self.env['account.analytic.line'].sudo()
+        per_project = defaultdict(lambda: [0.0] * len(months))
+        for index, start in enumerate(months):
+            end = min(start + relativedelta(months=1, days=-1), report_date)
+            for project, hours in Line._read_group(
+                    [('project_id', 'in', projects.ids),
+                     ('date', '>=', start), ('date', '<=', end)],
+                    ['project_id'], ['unit_amount:sum']):
+                per_project[project.id][index] = hours or 0.0
+        rows = [{'name': p.name, 'url': self._project_url(p.id),
+                 'manager': p.user_id.name or '', 'hours': per_project[p.id]}
+                for p in projects.sorted(lambda p: (p.name or '').lower())]
+        totals = [sum(r['hours'][i] for r in rows) for i in range(len(months))]
+        return months, labels, rows, totals
+
+    @api.model
+    def _build_support(self, report_date, company, limit):
+        cell, hours_of = self._cell, self._hours
+        months, labels, util_rows, totals = self._collect_support_utilisation(report_date)
+        amc = self._collect_amc()
+        amc_projects = self._open_amc_projects()
+        # tasks of a closed AMC project are not reported
+        amc = {p: rows for p, rows in amc.items() if p in amc_projects}
+
+        idle = [not any(r['hours']) for r in util_rows]
+        util_section = self._section(
+            'utilisation', _("Support utilisation"),
+            [_("Project"), _("PM")] + labels,
+            [[cell(r['name'], url=r['url']), cell(r['manager'])]
+             + [cell(hours_of(h), num=True) for h in r['hours']]
+             for r in util_rows],
+            note=_("Actual hours logged per support project. Every AMC project "
+                   "is listed; a project without any hour in the six months "
+                   "is highlighted."),
+            total=([cell(_("Total hours")), cell('')]
+                   + [cell(hours_of(h), num=True) for h in totals]),
+            row_red=idle)
+        intro = _(
+            "Support utilisation covers %(first)s through %(last)s. %(last)s "
+            "includes hours logged through %(day)s. %(idle)s of %(all)s AMC "
+            "project(s) have no hours in the period.",
+            first=months[-1].strftime('%B'), last=months[0].strftime('%B'),
+            day=format_date(self.env, report_date), idle=sum(idle),
+            all=len(util_rows))
+
+        task_rows = sorted(
+            (r for rows in amc.values() for r in rows), key=lambda r: (
+                not r['is_overdue'], -(r['overdue_days'] or 0),
+                r['project_name'].lower(), r['task_name'].lower()))
+        overdue = [r for r in task_rows if r['is_overdue']]
+
+        def nice_date(value):
+            # same readable date format as the rest of the e-mails
+            try:
+                day = fields.Date.to_date(value)
+            except (TypeError, ValueError):
+                return value
+            return format_date(self.env, day) if day else None
+
+        tasks_section = self._section(
+            'amc', _("Open AMC tasks"),
+            [_("Project"), _("Task"), _("Assignee"), _("Stage"),
+             _("Original deadline"), _("Current deadline"), _("Total days"),
+             _("Overdue days")],
+            [[cell(r['project_name'], url=r['project_url']),
+              cell(r['task_name'], url=r['task_url']), cell(r['assignees']),
+              cell(r['stage']), cell(nice_date(r['original_deadline'])),
+              cell(nice_date(r['deadline'])), cell(r['total_days'], num=True),
+              cell(r['overdue_days'] or 0, red=r['is_overdue'], num=True)]
+             for r in task_rows],
+            note=_(
+                "%(tasks)s open task(s) in %(projects)s AMC project(s) · "
+                "%(overdue)s overdue · %(days)s overdue day(s) in total. "
+                "Overdue days are measured against the current deadline.",
+                tasks=len(task_rows),
+                projects=len({r['project_id'] for r in task_rows}),
+                overdue=len(overdue),
+                days=sum(r['overdue_days'] or 0 for r in overdue)),
+            row_red=[r['is_overdue'] for r in task_rows])
+        tickets = self._collect_open_tickets(
+            amc_projects, report_date, company._ft_daily_report_tz())
+        ticket_rows = sorted(
+            (ticket for rows in tickets.values() for ticket in rows),
+            key=lambda ticket: (-ticket['overdue'], ticket['project'].lower(), ticket['no']))
+        tickets_section = self._section(
+            'tickets', _("Open AMC tickets"),
+            [_("Ticket"), _("Project"), _("Summary"), _("Assignee"),
+             _("Status"), _("Due date"), _("Overdue days")],
+            [[cell(ticket['no']), cell(ticket['project']), cell(ticket['name']),
+              cell(ticket['assignee']), cell(ticket['state']), cell(ticket['due']),
+              cell(ticket['overdue'], red=bool(ticket['overdue']), num=True)]
+             for ticket in ticket_rows])
+        return self._payload(
+            'support', report_date, intro,
+            [util_section, tasks_section, tickets_section], limit,
+            {'amc_task_count': len(task_rows)},
+            cc_users=self._internal(
+                amc_projects.user_id | amc_projects.technical_lead_id))
+
+    # ------------------------------------------------------------------
+    # Payloads
+    # ------------------------------------------------------------------
+    @api.model
+    def _build_payloads(self, report_date=None, company=None, report_types=None):
+        """{report type: payload}: ONE consolidated e-mail per report type,
+        with every project / employee in it (never filtered by recipient)."""
         company = company or self._report_company()
         report_date = report_date or self._report_date(company)
-        tz = company._ft_daily_report_tz().zone
-        this = self.with_context(tz=tz)
-        impl = this._collect_implementation()
-        amc = this._collect_amc()
-        limit = max(company.daily_report_xlsx_row_limit or 50, 1)
+        this = self.with_context(tz=company._ft_daily_report_tz().zone)
+        limit = 0  # tables are always in full in the e-mail and its PDF
+        return {
+            report_type: getattr(this, '_build_%s' % report_type)(
+                report_date, company, limit)
+            for report_type, _label in REPORT_TYPES
+            if not report_types or report_type in report_types
+        }
 
-        per_user = {}
-
-        def bucket(user):
-            if user not in per_user:
-                per_user[user] = {'implementation': [], 'amc': []}
-            return per_user[user]
-
-        if users:
-            for user in users:
-                bucket(user)
-        for project, row in impl.items():
-            for user in self._recipient_users(project):
-                if users and user not in users:
-                    continue
-                bucket(user)['implementation'].append(row)
-        for project, task_rows in amc.items():
-            for user in self._recipient_users(project):
-                if users and user not in users:
-                    continue
-                bucket(user)['amc'].extend(task_rows)
-
-        payloads = {}
-        for user, data in per_user.items():
-            impl_rows = sorted(
-                data['implementation'],
-                key=lambda r: (not r['is_overdue'], -r['total_overdue_days'],
-                               r['name'].lower()))
-            amc_rows = sorted(
-                data['amc'],
-                key=lambda r: (r['overdue_days'] is None, -(r['overdue_days'] or 0),
-                               r['project_name'].lower(), r['task_name'].lower()))
-            impl_overdue = [r for r in impl_rows if r['is_overdue']]
-            amc_overdue = [r for r in amc_rows if r['is_overdue']]
-            payloads[user] = {
-                'user': user,
-                'user_name': user.name,
-                'report_date': report_date,
-                'date_str': format_date(self.env, report_date, lang_code=user.lang),
-                'row_limit': limit,
-                'implementation': {
-                    'rows': impl_rows,
-                    'count': len(impl_rows),
-                    'overdue_count': len(impl_overdue),
-                    'attach': len(impl_rows) > limit,
-                },
-                'amc': {
-                    'rows': amc_rows,
-                    'project_count': len({r['project_id'] for r in amc_rows}),
-                    'count': len(amc_rows),
-                    'overdue_count': len(amc_overdue),
-                    'attach': len(amc_rows) > limit,
-                },
-            }
-        return payloads
+    # ------------------------------------------------------------------
+    # Recipients (Project > Configuration > Daily E-mail Recipients)
+    # ------------------------------------------------------------------
+    @api.model
+    def _recipients(self, payload, company, config):
+        """(To addresses, CC addresses). To = the configured To users, else
+        the sender address. CC = every employee of the configured job roles,
+        the extra CC users / addresses and, when ticked, the Project Managers
+        of the projects in the report."""
+        to_users = config.to_user_ids.filtered(lambda u: u.active and u.email)
+        cc_users = config._cc_users()
+        if config.cc_project_managers:
+            cc_users |= payload['cc_users']
+        to = [u.email_formatted for u in to_users] or [
+            company._ft_daily_report_email_from()]
+        cc = [u.email_formatted for u in (cc_users - to_users) if u.email]
+        cc += [e.strip() for e in (config.extra_cc or '').replace(';', ',').split(',')
+               if e.strip()]
+        # the mandatory CC is in every report, once
+        known = ' '.join(to + cc).lower()
+        cc += [e for e in MANDATORY_CC if e.lower() not in known]
+        return to, list(dict.fromkeys(cc))
 
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
     @api.model
-    def _subject(self, report_date, lang=None):
-        return _("Daily Project Status Report – %s",
-                 format_date(self.env, report_date, lang_code=lang))
+    def _subject(self, payload):
+        return "%s – %s" % (payload['title'], payload['date_str'])
 
     @api.model
     def _render_body(self, payload):
@@ -227,84 +564,158 @@ class FtPmsDailyReport(models.AbstractModel):
             'ft_pms_daily_status_report.email_body', dict(payload)))
 
     @api.model
-    def _xlsx_bytes(self, sheet_name, headers, rows, values_of, overdue_of, widths):
-        import xlsxwriter  # Odoo requirement; imported lazily like report_xlsx
+    def _pdf_bytes(self, payload):
+        """The report as a landscape A4 PDF, drawn with reportlab (an Odoo
+        requirement) so it does not depend on wkhtmltopdf. Same colours as
+        the e-mail body; every table in full."""
+        from xml.sax.saxutils import escape
+        from reportlab.lib import colors
+        from reportlab.lib.pagesizes import A4, landscape
+        from reportlab.lib.styles import ParagraphStyle
+        from reportlab.pdfbase import pdfmetrics
+        from reportlab.pdfbase.ttfonts import TTFont
+        from reportlab.platypus import (
+            HRFlowable, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle)
+
+        font, bold = 'Helvetica', 'Helvetica-Bold'
+        try:  # DejaVu covers the rupee sign and other non Latin-1 characters
+            folder = '/usr/share/fonts/truetype/dejavu/'
+            pdfmetrics.registerFont(TTFont('FtDejaVu', folder + 'DejaVuSans.ttf'))
+            pdfmetrics.registerFont(TTFont('FtDejaVu-Bold', folder + 'DejaVuSans-Bold.ttf'))
+            font, bold = 'FtDejaVu', 'FtDejaVu-Bold'
+        except Exception:  # noqa: BLE001 - fall back to the built-in font
+            pass
+
+        blue, navy, grey = '#2a5298', '#1b2f52', '#5b6b7b'
+
+        def style(name, size, color='#1f2933', face=font, **kw):
+            return ParagraphStyle(name, fontName=face, fontSize=size,
+                                  leading=size * 1.35, textColor=colors.HexColor(color), **kw)
+
+        st_top = style('top', 8, blue, bold)
+        st_top_r = style('topr', 8, grey, bold, alignment=2)
+        st_title = style('title', 18, navy, bold, spaceBefore=6, spaceAfter=8)
+        st_p = style('p', 9.5, spaceAfter=4)
+        st_h = style('h', 12, blue, bold, spaceBefore=12, spaceAfter=3)
+        st_note = style('note', 7.5, grey, spaceAfter=4)
+        st_th = style('th', 8, navy, bold)
+        st_td = style('td', 8)
+        st_red = style('red', 8, '#b00020', bold)
+        st_b = style('b', 8, face=bold)
+
+        def text(value):
+            return escape('' if value is None else str(value))
+
+        page = landscape(A4)
+        margin = 28
+        width = page[0] - 2 * margin
+        story = [
+            HRFlowable(width='100%', thickness=4, color=colors.HexColor(blue), spaceAfter=8),
+            Table([[Paragraph('FINGERTIP &nbsp;/&nbsp; PMS', st_top),
+                    Paragraph('%s &nbsp;·&nbsp; DAILY EMAIL' % text(payload['date_str']), st_top_r)]],
+                  colWidths=[width / 2, width / 2],
+                  style=TableStyle([('LEFTPADDING', (0, 0), (-1, -1), 0),
+                                    ('RIGHTPADDING', (0, 0), (-1, -1), 0)])),
+            Paragraph(text(payload['title']), st_title),
+            Paragraph('Dear %s,' % text(payload['user_name']), st_p),
+            Paragraph(text(payload['intro']), st_p),
+        ]
+        for section in payload['sections']:
+            story.append(Paragraph(text(section['title']), st_h))
+            if section['note']:
+                story.append(Paragraph(text(section['note']), st_note))
+            headers, rows = section['headers'], section['rows']
+            if not rows:
+                story.append(Paragraph(text(_("No records.")), st_note))
+                continue
+            # column widths follow the longest text of each column
+            sizes = [min(40, max([len(str(h))] + [len(str(r[i]['v'])) for r in rows
+                                                   if i < len(r)]) + 2)
+                     for i, h in enumerate(headers)]
+            col_widths = [width * size / sum(sizes) for size in sizes]
+            data = [[Paragraph(text(h), st_th) for h in headers]]
+            cmds = [
+                ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#e6eef8')),
+                ('LINEBELOW', (0, 0), (-1, -1), 0.5, colors.HexColor('#d5dbe3')),
+                ('VALIGN', (0, 0), (-1, -1), 'TOP'),
+                ('LEFTPADDING', (0, 0), (-1, -1), 5), ('RIGHTPADDING', (0, 0), (-1, -1), 5),
+                ('TOPPADDING', (0, 0), (-1, -1), 4), ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+            ]
+            for line, row in enumerate(rows, start=1):
+                if section['row_red'][line - 1]:
+                    cmds.append(('BACKGROUND', (0, line), (-1, line), colors.HexColor('#fdecea')))
+                elif not line % 2:
+                    cmds.append(('BACKGROUND', (0, line), (-1, line), colors.HexColor('#f4f7fa')))
+                cells = []
+                for col, value in enumerate(row):
+                    if value['bg']:
+                        cmds.append(('BACKGROUND', (col, line), (col, line),
+                                     colors.HexColor(value['bg'])))
+                    elif value['red']:
+                        cmds.append(('BACKGROUND', (col, line), (col, line),
+                                     colors.HexColor('#fdecea')))
+                    cells.append(Paragraph(text(value['v']), st_red if value['red'] else st_td))
+                data.append(cells)
+            if section['total']:
+                data.append([Paragraph(text(v['v'] if v['v'] != '—' else ''), st_b)
+                             for v in section['total']])
+            story.append(Table(data, colWidths=col_widths, repeatRows=1,
+                               style=TableStyle(cmds)))
+        if payload['legend']:
+            story.append(Spacer(1, 10))
+            legend = payload['legend']
+            story.append(Table(
+                [[Paragraph(text(item[0]), st_b) for item in legend]],
+                colWidths=[width / len(legend)] * len(legend),
+                style=TableStyle(
+                    [('BACKGROUND', (i, 0), (i, 0), colors.HexColor(item[1]))
+                     for i, item in enumerate(legend)]
+                    + [('TOPPADDING', (0, 0), (-1, -1), 6), ('BOTTOMPADDING', (0, 0), (-1, -1), 6)])))
         buffer = io.BytesIO()
-        workbook = xlsxwriter.Workbook(buffer, {'in_memory': True})
-        sheet = workbook.add_worksheet(sheet_name[:31])
-        header_fmt = workbook.add_format({'bold': True, 'bg_color': '#DDDDDD', 'border': 1})
-        red_fmt = workbook.add_format({'font_color': '#B00020', 'bold': True})
-        for col, title in enumerate(headers):
-            sheet.write(0, col, title, header_fmt)
-        for col, width in enumerate(widths):
-            sheet.set_column(col, col, width)
-        for line, row in enumerate(rows, start=1):
-            fmt = red_fmt if overdue_of(row) else None
-            for col, value in enumerate(values_of(row)):
-                sheet.write(line, col, '' if value is None else value, fmt)
-        sheet.freeze_panes(1, 0)
-        workbook.close()
+        SimpleDocTemplate(buffer, pagesize=page, leftMargin=margin, rightMargin=margin,
+                          topMargin=margin, bottomMargin=margin,
+                          title=payload['title']).build(story)
         return buffer.getvalue()
 
     @api.model
-    def _build_attachments(self, payload, log):
-        """Excel file(s) for the sections over the row limit, owned by the
-        log so they stay readable from it."""
+    def _pdf_attachment(self, payload, log):
+        """The same report as a PDF. Returns an empty recordset when the PDF
+        cannot be produced: the e-mail still goes out."""
         Attachment = self.env['ir.attachment'].sudo()
-        date_tag = fields.Date.to_string(payload['report_date'])
-        attachments = Attachment
-        if payload['implementation']['attach']:
-            data = self._xlsx_bytes(
-                'Implementation', IMPL_HEADERS, payload['implementation']['rows'],
-                lambda r: [r['name'], r['manager'], r['tech_lead'], r['current_stage'],
-                           r['total_days_worked'], r['total_overdue_days'],
-                           r['overdue_stages']],
-                lambda r: r['is_overdue'],
-                [40, 24, 24, 18, 12, 12, 40])
-            attachments |= Attachment.create({
-                'name': 'Implementation_Projects_%s.xlsx' % date_tag,
-                'raw': data,
-                'mimetype': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                'res_model': LOG_MODEL,
-                'res_id': log.id,
-            })
-        if payload['amc']['attach']:
-            data = self._xlsx_bytes(
-                'AMC Tasks', AMC_HEADERS, payload['amc']['rows'],
-                lambda r: [r['project_name'], r['task_name'], r['assignees'], r['stage'],
-                           r['original_deadline'] or '', r['deadline'] or '',
-                           r['total_days'], r['overdue_days']],
-                lambda r: r['is_overdue'],
-                [36, 48, 28, 18, 16, 16, 12, 12])
-            attachments |= Attachment.create({
-                'name': 'AMC_Tasks_%s.xlsx' % date_tag,
-                'raw': data,
-                'mimetype': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-                'res_model': LOG_MODEL,
-                'res_id': log.id,
-            })
-        return attachments
+        try:
+            pdf = self._pdf_bytes(payload)
+        except Exception:  # noqa: BLE001 - the PDF is a convenience copy
+            _logger.exception("Daily report %s: PDF could not be generated.",
+                              payload['report_type'])
+            return Attachment
+        return Attachment.create({
+            'name': '%s_%s.pdf' % (payload['title'].replace(' ', '_'),
+                                   fields.Date.to_string(payload['report_date'])),
+            'raw': pdf,
+            'mimetype': 'application/pdf',
+            'res_model': LOG_MODEL,
+            'res_id': log.id,
+        })
 
     # ------------------------------------------------------------------
     # Sending
     # ------------------------------------------------------------------
     @api.model
-    def _send_one(self, log, payload, company):
+    def _send_one(self, log, payload, company, email_to, email_cc):
         """Build the e-mail of one log and put it in the mail queue."""
-        user = log.user_id
         email_from = company._ft_daily_report_email_from()
         old_mail = log.mail_id.sudo()
         if old_mail and old_mail.state == 'exception':
             old_mail.cancel()
         log.attachment_ids.sudo().unlink()
-        attachments = self._build_attachments(payload, log)
+        attachments = self._pdf_attachment(payload, log)
         mail = self.env['mail.mail'].sudo().create({
-            'subject': self._subject(payload['report_date'], user.lang),
+            'subject': self._subject(payload),
             'body_html': self._render_body(payload),
             'email_from': email_from,
             'reply_to': email_from,
-            'email_to': user.email_formatted,
-            'email_cc': 'shebin@fingertipplus.com, ameen@fingertipplus.com, sunil@fingertipplus.com, rakesh@fingertipplus.com',
+            'email_to': ', '.join(email_to),
+            'email_cc': ', '.join(email_cc),
             'author_id': self.env.user.partner_id.id,
             'model': LOG_MODEL,
             'res_id': log.id,
@@ -316,55 +727,95 @@ class FtPmsDailyReport(models.AbstractModel):
             'state': 'queued',
             'error': False,
             'sent_on': False,
-            'implementation_count': payload['implementation']['count'],
-            'amc_task_count': payload['amc']['count'],
+            'email_to': ', '.join(email_to),
+            'email_cc': ', '.join(email_cc),
+            'implementation_count': payload['counts'].get('implementation_count', 0),
+            'amc_task_count': payload['counts'].get('amc_task_count', 0),
         })
         return mail
 
     @api.model
     def send_daily_reports(self, users=None, force=False, report_date=None,
-                           force_send=False):
-        """Send today's report to ``users`` (every PM / Technical Lead with a
-        project in scope when None). Returns the logs touched.
+                           force_send=False, report_types=None):
+        """Send today's e-mails: ONE consolidated e-mail per report type
+        (every type unless ``report_types``). Returns the logs touched.
 
-        * dedupe: a (user, day) already queued or sent is skipped unless
-          ``force``; a failed one is rebuilt and resent;
+        * recipients: the report's line in Daily E-mail Recipients; with
+          ``users`` (wizard test) the e-mail goes to those users only, no CC;
+        * a report whose line is not ticked "Send" is skipped unless it is
+          asked for by name (``report_types``);
+        * dedupe: a (day, report type) already queued or sent is skipped
+          unless ``force``; a failed one is rebuilt and resent;
         * ``force_send``: deliver immediately (wizard / retry) instead of
           waiting for the mail queue cron.
         """
         company = self._report_company()
         report_date = report_date or self._report_date(company)
         Log = self.env[LOG_MODEL].sudo()
-        payloads = self._build_payloads(users=users, report_date=report_date,
-                                        company=company)
+        Config = self.env[CONFIG_MODEL].sudo()
         logs = Log
         mails = self.env['mail.mail'].sudo()
-        for user, payload in payloads.items():
-            # Nothing to report (no Implementation project and no AMC task):
-            # no e-mail at all. A section that is empty is simply left out
-            # of the body by the template.
-            if not payload['implementation']['rows'] and not payload['amc']['rows']:
-                _logger.info(
-                    "Daily status report: nothing to report for %s (%s), skipped.",
-                    user.name, report_date)
+        wanted = [t for t, _label in REPORT_TYPES
+                  if (t in report_types if report_types else Config._for_type(t).active)]
+        if not wanted:
+            return logs
+        is_test = bool(users)
+        for report_type in wanted:
+            # one report failing to build must not stop the other reports
+            try:
+                with self.env.cr.savepoint():
+                    payload = self._build_payloads(
+                        report_date=report_date, company=company,
+                        report_types=[report_type]).get(report_type)
+            except Exception as exc:  # noqa: BLE001 - logged on the record
+                _logger.exception("Daily report %s (%s) could not be built.",
+                                  report_type, report_date)
+                log = Log.search([('report_date', '=', report_date),
+                                  ('report_type', '=', report_type),
+                                  ('is_test', '=', is_test)], limit=1)
+                if not log:
+                    log = Log.create({'report_date': report_date,
+                                      'report_type': report_type,
+                                      'is_test': is_test})
+                if log.state not in ('queued', 'sent'):
+                    log.write({'state': 'failed', 'mail_id': False,
+                               'error': str(exc)})
+                    logs |= log
                 continue
-            log = Log.search([('user_id', '=', user.id),
-                              ('report_date', '=', report_date)], limit=1)
+            # Every table empty: no e-mail at all. A single empty table is
+            # shown as "No records.".
+            if not payload or not any(s['rows'] for s in payload['sections']):
+                _logger.info("Daily report %s: nothing to report (%s), skipped.",
+                             report_type, report_date)
+                continue
+            # a wizard test send has its own log line, so it never stops
+            # the real e-mail of the day from going out
+            log = Log.search([('report_date', '=', report_date),
+                              ('report_type', '=', report_type),
+                              ('is_test', '=', is_test)], limit=1)
             if log and log.state in ('queued', 'sent') and not force:
                 continue
             if not log:
-                log = Log.create({'user_id': user.id, 'report_date': report_date})
+                log = Log.create({'report_date': report_date,
+                                  'report_type': report_type,
+                                  'is_test': is_test})
             logs |= log
-            if not user.email:
+            if users:
+                email_to = [u.email_formatted for u in users if u.email]
+                email_cc = []
+            else:
+                email_to, email_cc = self._recipients(
+                    payload, company, Config._for_type(report_type))
+            if not email_to:
                 log.write({'state': 'failed', 'mail_id': False,
-                           'error': _("The user has no e-mail address.")})
+                           'error': _("No recipient with an e-mail address.")})
                 continue
             try:
                 with self.env.cr.savepoint():
-                    mails |= self._send_one(log, payload, company)
+                    mails |= self._send_one(log, payload, company, email_to, email_cc)
             except Exception as exc:  # noqa: BLE001 - logged on the record
-                _logger.exception(
-                    "Daily status report for %s (%s) failed.", user.name, report_date)
+                _logger.exception("Daily report %s (%s) failed.",
+                                  report_type, report_date)
                 log.write({'state': 'failed', 'mail_id': False, 'error': str(exc)})
         if force_send and mails:
             mails.send(raise_exception=False)
@@ -384,5 +835,5 @@ class FtPmsDailyReport(models.AbstractModel):
         # sure the stored lines are today's before reading them.
         self.env['ft.project.stage.line'].sudo()._rebuild_for_projects()
         logs = self.send_daily_reports()
-        _logger.info("Daily status report: %s recipient(s) processed.", len(logs))
+        _logger.info("Daily status report: %s e-mail(s) processed.", len(logs))
         return True

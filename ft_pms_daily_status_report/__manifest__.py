@@ -7,25 +7,57 @@
     #   project.project.technical_lead_id, the send-hour / sender / Excel
     #   row-limit settings on res.company, a send log with a dedupe per
     #   (recipient, day) and a "Send now" wizard.
-    'version': '19.0.1.0.0',
-    'summary': 'Daily Implementation and AMC status e-mail to Project '
-               'Managers and Technical Leads',
+    # 19.0.2.0.0: the single e-mail is split by report type (PMS Daily Email
+    #   Previews): "Implementation Project Insights" (stages + Next Target
+    #   Date, project hours, open tickets) to each Project Manager and
+    #   "Support Project Insights" (six-month utilisation, open AMC tasks)
+    #   to the PMs / Technical Leads of AMC projects. One generic template;
+    #   the log is unique per (recipient, day, report type).
+    # 19.0.3.0.0: six broadcast e-mails added (Development Team, Quality
+    #   Assurance, Sales, Trainee Performance, Marketing, Resource Plan) and
+    #   the "Daily Insight E-mails: Management" group for their management
+    #   recipients.
+    # 19.0.4.0.0: ONE consolidated e-mail per report and day (all projects /
+    #   employees, never filtered by recipient). Recipients are configured
+    #   per report in "Daily E-mail Recipients" (To users, CC job roles, CC
+    #   users). Task Type and Task Status are captured on every time entry
+    #   and drive the hours classification. New "Timesheet Report" e-mail;
+    #   TL / PM activity tables; QA activity by person and project; resource
+    #   plan split into developers (User Stories) and QA (QA Activities);
+    #   every AMC project listed in the support utilisation.
+    'version': '19.0.4.3.0',
+    'summary': 'Daily insight e-mails: Implementation, Support, Development, '
+               'QA, Sales, Trainee, Marketing and Resource Plan',
     'category': 'Project',
     'author': 'Fingertip',
     'license': 'LGPL-3',
     'depends': [
         'project',
         'mail',
+        'hr_timesheet',
+        'bt_project_customization',
+        'ft_task_hours_tracker',
+        'ft_helpdesk_core',
+        'hr',
+        'hr_employee_details',
+        'crm',
+        'bt_crm_customization',
+        'qa_testapp',
+        'ft_training',
+        'ft_sprint_management',
+        'ft_pms_planning_workflow',
         'ft_project_stage_report',
         'ft_amc_overdue_dashboard',
     ],
-    'external_dependencies': {'python': ['xlsxwriter', 'pytz']},
+    'external_dependencies': {'python': ['pytz']},
     'data': [
+        'security/security.xml',
         'security/ir.model.access.csv',
         'data/ir_cron_data.xml',
         'data/email_templates.xml',
         'views/project_project_views.xml',
         'views/daily_report_log_views.xml',
+        'views/daily_report_config_views.xml',
         'wizard/daily_report_wizard_views.xml',
         'views/res_config_settings_views.xml',
     ],

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Members receive the Sales, Trainee and Marketing daily e-mails as
+         "management". Empty by default: add the users in Settings > Users
+         & Companies > Groups. -->
+    <record id="group_daily_report_management" model="res.groups">
+        <field name="name">Daily Insight E-mails: Management</field>
+    </record>
+</odoo>

@@ -6,11 +6,12 @@
         <field name="arch" type="xml">
             <form string="Send Daily Status Report">
                 <p class="text-muted">
-                    Sends today's Implementation / AMC status e-mail now. Leave the recipients
-                    empty to send to every Project Manager and Technical Lead with a project in scope;
-                    pick users to test with. Each person only receives their own projects.
+                    Sends today's daily e-mails now: one consolidated e-mail per report. Leave the
+                    report empty to send all of them. Leave the test recipients empty to use the
+                    To / CC of Daily E-mail Recipients; pick users to send to them only (no CC).
                 </p>
                 <group>
+                    <field name="report_type"/>
                     <field name="user_ids" widget="many2many_tags" options="{'no_create': True}"/>
                     <field name="force"/>
                 </group>

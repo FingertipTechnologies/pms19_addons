@@ -1,24 +1,37 @@
 from odoo import _, api, fields, models
 from odoo.exceptions import UserError
 
+from .daily_report import REPORT_TYPES
+
 
 class FtPmsDailyReportLog(models.Model):
-    """One row per (recipient, day): the dedupe of the daily e-mail.
+    """One row per (report type, day): the dedupe of the consolidated
+    daily e-mail.
 
-    Created before the e-mail is built, so a failure (no e-mail address,
+    Created before the e-mail is built, so a failure (no recipient,
     rendering error, mail queue exception) stays visible and can be retried
-    from the list; the unique constraint guarantees a person never gets the
-    same day's report twice unless somebody forces it from the wizard.
+    from the list. send_daily_reports looks the row up, so a report is not
+    sent twice the same day unless somebody forces it from the wizard.
+    ``user_id`` is only filled on rows of the former one-e-mail-per-person
+    versions.
     """
     _name = 'ft.pms.daily.report.log'
     _description = 'PMS Daily Status Report Log'
     _order = 'report_date desc, id desc'
 
     user_id = fields.Many2one(
-        'res.users', string='Recipient', required=True, index=True,
+        'res.users', string='Recipient (old logs)', index=True,
         ondelete='cascade', readonly=True)
-    email = fields.Char(related='user_id.email', string='E-mail')
+    email = fields.Char(related='user_id.email', string='E-mail (old logs)')
+    email_to = fields.Text(string='To', readonly=True)
+    email_cc = fields.Text(string='CC', readonly=True)
+    is_test = fields.Boolean(
+        string='Test Send', readonly=True,
+        help="Sent from the wizard to test recipients only.")
     report_date = fields.Date(string='Report Date', required=True, index=True, readonly=True)
+    report_type = fields.Selection(
+        REPORT_TYPES, string='Report', required=True, default='implementation',
+        index=True, readonly=True)
     state = fields.Selection([
         ('queued', 'Queued'),
         ('sent', 'Sent'),
@@ -34,16 +47,12 @@ class FtPmsDailyReportLog(models.Model):
         'ir.attachment', 'res_id', string='Attachments', readonly=True,
         domain=[('res_model', '=', 'ft.pms.daily.report.log')])
 
-    _unique_user_date = models.Constraint(
-        'unique(user_id, report_date)',
-        'A daily status report is already logged for this recipient and day.')
-
-    @api.depends('user_id', 'report_date')
+    @api.depends('report_date', 'report_type')
     def _compute_display_name(self):
         for log in self:
             log.display_name = "%s - %s" % (
                 fields.Date.to_string(log.report_date) if log.report_date else '',
-                log.user_id.name or '')
+                dict(REPORT_TYPES).get(log.report_type, ''))
 
     # ------------------------------------------------------------------
     # Mail queue follow-up
@@ -79,9 +88,11 @@ class FtPmsDailyReportLog(models.Model):
         """
         Report = self.env['ft.pms.daily.report']
         today = Report._report_date()
-        failed = self.filtered(lambda l: l.state == 'failed')
+        failed = self.filtered(lambda l: l.state == 'failed' and not l.is_test)
         if not failed:
-            raise UserError(_("Select at least one failed report."))
+            raise UserError(_(
+                "Select at least one failed report. A failed test send is "
+                "sent again from the wizard."))
         past = failed.filtered(lambda l: l.report_date != today)
         if past:
             raise UserError(_(
@@ -90,6 +101,6 @@ class FtPmsDailyReportLog(models.Model):
                 fields.Date.to_string(today),
                 ', '.join(past.mapped('display_name'))))
         Report.send_daily_reports(
-            users=failed.mapped('user_id'), force=True, report_date=today,
-            force_send=True)
+            force=True, report_date=today, force_send=True,
+            report_types=list(set(failed.mapped('report_type'))))
         return True
