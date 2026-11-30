@@ -71,6 +71,11 @@ TESTER_JOB_NAMES = (
     'trainee software tester',
     'testing lead',
     'tester lead',
+    'senior software tester',
+    'external tester',
+    'quality analyst',
+    'senior quality analyst',
+    'senior quality analyst (project co-ordinator)',
 )
 
 # Project Coordinators run the User Story workflow and may perform any stage

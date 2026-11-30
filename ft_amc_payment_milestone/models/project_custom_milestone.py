@@ -471,7 +471,9 @@ class ProjectCustomMilestone(models.Model):
         self.ensure_one()
         rows = []
         for task in self._amc_excel_tasks():
-            if not task._ft_amc_is_billing():
+            # Nothing to bill: not in the customer's workbook (the task stays
+            # in the milestone's own Tasks list).
+            if not task._ft_amc_is_billing() or not (task.ft_billable_hours or 0.0) > 0:
                 continue
             approved_hours = task._ft_amc_approved_hours()
             rows.append({
