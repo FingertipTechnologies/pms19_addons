@@ -19,4 +19,17 @@
         </field>
     </record>
 
+    <!-- Task Type / Task Status of the task at the time the entry was
+         logged (models/timesheet_entry_capture.py). -->
+    <record id="view_timesheet_line_list_entry_capture" model="ir.ui.view">
+        <field name="name">account.analytic.line.list.ft.entry.capture</field>
+        <field name="model">account.analytic.line</field>
+        <field name="inherit_id" ref="hr_timesheet.hr_timesheet_line_tree"/>
+        <field name="arch" type="xml">
+            <field name="task_id" position="after">
+                <field name="ft_entry_task_type" string="Task Type" optional="show"/>
+                <field name="ft_entry_stage_name" string="Task Status" optional="show"/>
+            </field>
+        </field>
+    </record>
 </odoo>
