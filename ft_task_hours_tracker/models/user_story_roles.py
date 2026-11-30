@@ -83,8 +83,11 @@ class ProjectTask(models.Model):
             if len(task.user_ids) != 1 or owner_user not in task.user_ids:
                 raise UserError(_('Only the assigned developer can log Dev time. Create a separate task for another developer.'))
             return
-        if role == 'ba':
-            return  # BA has its own bucket; no first-person restriction requested.
+        if role in ('ba', 'trainee'):
+            # BA has its own bucket; no first-person restriction requested.
+            # Trainees (any "Trainee ..." position) log their time in the
+            # trainee bucket and never claim a role on the story.
+            return
         field = ROLE_OWNERS.get(role)
         if not field:
             raise UserError(_('User Story time requires a Dev, QA, PM, TL or BA job position.'))
