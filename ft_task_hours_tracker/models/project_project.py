@@ -23,7 +23,7 @@ class ProjectProject(models.Model):
         compute='_compute_ft_job_hours',
         store=True,
         readonly=True,
-        help='Total hours logged on this project by Software Developer / Technical Lead employees.',
+        help='Total hours logged on this project by Software Developer employees.',
     )
     ft_qa_hours = fields.Float(
         string='QA Hours',
@@ -39,6 +39,8 @@ class ProjectProject(models.Model):
         readonly=True,
         help='Total hours logged on this project by Project Manager / Project Coordinator employees.',
     )
+    ft_tl_hours = fields.Float(string='TL Hours', compute='_compute_ft_job_hours', store=True, readonly=True)
+
     ft_ba_hours = fields.Float(
         string='BA Hours',
         compute='_compute_ft_job_hours',
@@ -72,12 +74,13 @@ class ProjectProject(models.Model):
         # Unlike tasks, the per-bucket time limit is NOT applied at project level.
         ProjectTask = self.env['project.task']
         for project in self:
-            totals = dict.fromkeys(('dev', 'qa', 'pm', 'ba', 'trainee'), 0.0)
+            totals = dict.fromkeys(('dev', 'qa', 'pm', 'tl', 'ba', 'trainee'), 0.0)
             for line in project.timesheet_ids:
                 bucket = ProjectTask._ft_job_bucket(
                     line.employee_id.sudo().job_id)
                 if bucket:
                     totals[bucket] += line.unit_amount
+            project.ft_tl_hours = totals['tl']
             project.ft_dev_hours = totals['dev']
             project.ft_qa_hours = totals['qa']
             project.ft_pm_hours = totals['pm']

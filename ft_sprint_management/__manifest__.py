@@ -225,7 +225,7 @@
     # computed `fold`, read only when the board's action names the current
     # week), which leaves the open columns to this week and the ones ahead.
     # Earlier weeks unfold with a click. Python only, no migration.
-    'version': '19.0.4.16.0',
+    'version': '19.0.4.17.0',
     'category': 'Project',
     'summary': 'Week-based task planning for projects (list, kanban & form views)',
     'description': """

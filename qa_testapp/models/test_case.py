@@ -125,6 +125,18 @@ class QATestCase(models.Model):
                 ) or 'New'
             if junior:
                 vals['approval_state'] = 'pending_approval'
+            # Created directly as Pass / Fail (import, copy of an executed
+            # case): the execution is stamped like a status change.
+            if self.env.context.get('import_file'):
+                # Upload of test cases: Executed By / Executed Date of the
+                # file are kept; when the file has none, the person uploading
+                # and today are recorded - also for Not Executed cases, so
+                # the upload itself is tracked.
+                vals['executed_by'] = vals.get('executed_by') or self.env.user.id
+                vals['executed_date'] = (vals.get('executed_date')
+                                         or fields.Date.context_today(self))
+            elif vals.get('status') in ('pass', 'fail'):
+                vals.update(self._ft_execution_vals(vals['status']))
         records = super().create(vals_list)
         # Junior-QA test cases sit in 'pending_approval' for the PM to review
         # from the Test Cases list - no approval email is sent.
@@ -142,17 +154,32 @@ class QATestCase(models.Model):
                     raise UserError(
                         "Test Case %s has been rejected. Execution fields cannot change." % (rec.test_case_id or '',)
                     )
-        if 'status' in vals:
-            vals = dict(vals, **self._ft_execution_vals(vals['status']))
-        return super().write(vals)
+        if 'status' not in vals:
+            return super().write(vals)
+        # Executed By / Executed Date follow the status change itself, never
+        # the values sent by the client (the fields may be read-only or stale
+        # in the form). Only records whose status really changes are stamped.
+        vals = {k: v for k, v in vals.items()
+                if k not in ('executed_by', 'executed_date')}
+        changed = self.filtered(lambda r: r.status != vals['status'])
+        res = True
+        if changed:
+            res = super(QATestCase, changed).write(
+                dict(vals, **self._ft_execution_vals(vals['status'])))
+        if self - changed:
+            res = super(QATestCase, self - changed).write(vals)
+        return res
 
     def _ft_execution_vals(self, status):
-        """Executed Date / By follow every status change (cleared when the
-        case goes back to Not Executed)."""
+        """Pass / Fail: Executed By = the user changing the status, Executed
+        Date = today. Not Executed: both cleared. Blocked: left as they are
+        (the case was not executed)."""
+        if status in ('pass', 'fail'):
+            return {'executed_date': fields.Date.context_today(self),
+                    'executed_by': self.env.user.id}
         if not status or status == 'not_executed':
             return {'executed_date': False, 'executed_by': False}
-        return {'executed_date': fields.Date.context_today(self),
-                'executed_by': self.env.user.id}
+        return {}
 
     @api.onchange('status')
     def _onchange_status_execution(self):

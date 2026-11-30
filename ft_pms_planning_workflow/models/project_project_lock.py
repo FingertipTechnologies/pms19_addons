@@ -106,14 +106,44 @@ class ProjectProjectLock(models.Model):
             for fname in vals
         )
 
+    pwf_can_manage_lock = fields.Boolean(compute='_compute_pwf_can_manage_lock')
+
+    @api.model
+    def _pwf_can_manage_project_lock(self):
+        return (self.env.su
+                or self.env.user == self.env.ref('base.user_admin')
+                or self.env.user.has_group('ft_pms_planning_workflow.group_project_lock_finance'))
+
+    @api.depends_context('uid', 'su')
+    def _compute_pwf_can_manage_lock(self):
+        allowed = self._pwf_can_manage_project_lock()
+        for project in self:
+            project.pwf_can_manage_lock = allowed
+
+    def action_pwf_lock_project(self):
+        return self._pwf_set_manual_lock(True)
+
+    def action_pwf_unlock_project(self):
+        return self._pwf_set_manual_lock(False)
+
+    def _pwf_set_manual_lock(self, locked):
+        self.ensure_one()
+        if not self._pwf_can_manage_project_lock():
+            raise AccessError(_('Only the main Administrator or a Project Lock / Unlock (Finance) group member can lock or unlock a project.'))
+        self.check_access('read')
+        # Elevate only this fixed field after checking role and record access.
+        # Finance does not need general project write permission.
+        self.sudo().write({'pwf_locked': locked})
+        return True
+
     def _pwf_check_lock_rights(self, vals):
-        if self.env.su or self.env.user.has_group('base.group_system'):
+        if self._pwf_can_manage_project_lock():
             return
         if any(
             bool(project[fname]) != bool(vals[fname])
             for project in self for fname in PWF_ADMIN_FIELDS if fname in vals
         ):
-            raise AccessError(_("Only an Administrator can lock or unlock a project."))
+            raise AccessError(_("Only the main Administrator or a Project Lock / Unlock (Finance) group member can lock or unlock a project."))
 
     def _pwf_check_overdue_stage_change(self, vals):
         """Refuse a stage change of an overdue Implementation project.
@@ -171,15 +201,15 @@ class ProjectProjectLock(models.Model):
     # ------------------------------------------------------------------
     @api.model_create_multi
     def create(self, vals_list):
-        if not self.env.su and not self.env.user.has_group('base.group_system'):
+        if not self._pwf_can_manage_project_lock():
             if any(vals.get(fname) for vals in vals_list for fname in PWF_ADMIN_FIELDS):
-                raise AccessError(_("Only an Administrator can lock or unlock a project."))
+                raise AccessError(_("Only the main Administrator or a Project Lock / Unlock (Finance) group member can lock or unlock a project."))
         projects = super().create(vals_list)
         projects._pwf_evaluate_lock()
         return projects
 
     def write(self, vals):
-        if self.env.context.get('pwf_lock_eval'):
+        if self.env.su and self.env.context.get('pwf_lock_eval'):
             return super().write(vals)
         vals = dict(vals)
         self._pwf_check_lock_rights(vals)
@@ -187,7 +217,7 @@ class ProjectProjectLock(models.Model):
         # workflow class (models/__init__.py), so its write runs first and the
         # overdue reason is what the user sees, ahead of any stage-gate message.
         self._pwf_check_overdue_stage_change(vals)
-        is_admin = self.env.su or self.env.user.has_group('base.group_system')
+        is_admin = self._pwf_can_manage_project_lock()
         if 'pwf_locked' in vals and not is_admin:
             # Unchanged (the rights check passed): a no-op from a non-admin
             # must not turn into a manual override.

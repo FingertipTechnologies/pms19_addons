@@ -22,6 +22,6 @@ class ProjectTaskType(models.Model):
         if not self.env.su:
             raise UserError(_(
                 "Task stages cannot be added. Tasks use Planned, Working, "
-                "Testing and Completed only."
+                "Testing, Reopen and Completed only."
             ))
         return super().create(vals_list)

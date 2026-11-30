@@ -22,8 +22,7 @@
             <h3 style="margin:20px 0 8px 0;font-size:16px;color:#1f3a93;border-bottom:2px solid #1f3a93;padding-bottom:4px;">Implementation Projects</h3>
             <p style="margin:0 0 10px 0;">
                 <b t-out="implementation['count']"/> project(s) in progress,
-                <span t-att-style="red_text if implementation['overdue_count'] else ''"><t t-out="implementation['overdue_count']"/> overdue</span>,
-                <span t-att-style="red_text if implementation['overdue_days'] else ''"><t t-out="implementation['overdue_days']"/> overdue day(s)</span> in total.
+                <span t-att-style="red_text if implementation['overdue_count'] else ''"><t t-out="implementation['overdue_count']"/> overdue</span>.
             </p>
             <p t-if="implementation['attach']" style="margin:0 0 12px 0;">
                 The table has <t t-out="implementation['count']"/> rows (more than <t t-out="row_limit"/>), so it is attached as an Excel file.
@@ -62,8 +61,7 @@
             <h3 style="margin:20px 0 8px 0;font-size:16px;color:#1f3a93;border-bottom:2px solid #1f3a93;padding-bottom:4px;">AMC Tasks</h3>
             <p style="margin:0 0 10px 0;">
                 <b t-out="amc['count']"/> open task(s) in <t t-out="amc['project_count']"/> AMC project(s),
-                <span t-att-style="red_text if amc['overdue_count'] else ''"><t t-out="amc['overdue_count']"/> overdue</span>,
-                <span t-att-style="red_text if amc['overdue_days'] else ''"><t t-out="amc['overdue_days']"/> overdue day(s)</span> in total.
+                <span t-att-style="red_text if amc['overdue_count'] else ''"><t t-out="amc['overdue_count']"/> overdue</span>.
             </p>
             <p t-if="amc['attach']" style="margin:0 0 12px 0;">
                 The table has <t t-out="amc['count']"/> rows (more than <t t-out="row_limit"/>), so it is attached as an Excel file.

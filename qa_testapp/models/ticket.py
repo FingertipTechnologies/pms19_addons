@@ -594,6 +594,11 @@ class QATicket(models.Model):
             if (rec.id in old_status and old_status[rec.id] != rec.status
                     and rec.status != 'in_progress'):
                 rec._ft_notify_status_change(old_status[rec.id])
+        # A re-opened bug sends its task (Testing / Completed) to Reopen.
+        for rec in self:
+            if (vals.get('status') == 'reopened' and rec.task_id
+                    and old_status.get(rec.id) != 'reopened'):
+                rec.task_id._ft_reopen_for_bug(rec.bug_id or rec.display_name)
         for rec in newly_fixed:
             if rec.reporter_id != self.env.user:
                 rec._queue_bug_popup(rec.reporter_id, 'fixed')

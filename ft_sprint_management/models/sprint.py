@@ -285,6 +285,8 @@ class ProjectWeek(models.Model):
             by_stage = {name: Task.browse() for name in WEEK_STAGES}
             for task in tasks:
                 stage = (task.stage_id.name or '').strip().lower()
+                if stage == 'reopen':  # rework in progress counts as Working
+                    stage = 'working'
                 if stage in by_stage:
                     by_stage[stage] |= task
             completed = by_stage['completed']

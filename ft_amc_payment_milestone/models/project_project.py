@@ -29,6 +29,30 @@ class ProjectProject(models.Model):
     # ------------------------------------------------------------------
     # eligibility
     # ------------------------------------------------------------------
+    def write(self, vals):
+        """Milestones tab: saving only changes to EXISTING milestone lines is
+        a milestone write, not a project write.
+
+        The lines are then written on the milestone model itself, under the
+        same field rules as Project > Milestones (plan lock, completed lock,
+        AMC rules). So a user who may update a milestone from the Milestones
+        menu (Finance) can update the same fields from the project's tab,
+        without needing edit rights on the project. Adding or deleting lines,
+        or changing any project field with them, stays a project write."""
+        commands = vals.get('custom_milestone_ids') or []
+        if (not self.env.su and len(self) == 1
+                and set(vals) == {'custom_milestone_ids'} and commands
+                and all(c[0] in (1, 4) for c in commands)):
+            own = set(self.custom_milestone_ids.ids)
+            updates = [c for c in commands if c[0] == 1]
+            if all(c[1] in own for c in commands):
+                Milestone = self.env['project.custom.milestone']
+                for command in updates:
+                    if command[2]:
+                        Milestone.browse(command[1]).write(command[2])
+                return True
+        return super().write(vals)
+
     def _amc_milestone_eligible(self, period_start):
         """Active AMC project, not a template, not CLOSED, not on hold, whose
         contract dates cover the month. ``amc_report_enabled`` is deliberately

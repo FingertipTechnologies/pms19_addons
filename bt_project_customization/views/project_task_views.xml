@@ -4,14 +4,11 @@
         <field name="model">project.task</field>
         <field name="inherit_id" ref="project.view_task_form2"/>
         <field name="arch" type="xml">
-            <!-- Reopen for Rework: the only way out of a final stage. The
-                 server refuses every other move out of Completed, and the
-                 button's method refuses anyone but the PM. -->
+            <!-- No "Reopen for Rework" button any more: a completed task is
+                 reopened by moving it to the Reopen status (testers, PM,
+                 coordinator). -->
             <xpath expr="//header/field[@name='stage_id']" position="before">
                 <field name="ft_is_in_final_stage" invisible="1"/>
-                <button name="action_ft_open_reopen_wizard" type="object"
-                        string="Reopen for Rework" class="btn-secondary"
-                        invisible="not ft_is_in_final_stage"/>
             </xpath>
             <field name="partner_id" position="after">
                 <field name="task_type"/>

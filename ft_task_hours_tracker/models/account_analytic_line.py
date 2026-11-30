@@ -371,6 +371,11 @@ class AccountAnalyticLine(models.Model):
         entering time on someone's behalf — has the owner checked, not
         themselves.
         """
+        if task and task.sudo().task_type == 'user_story':
+            if not employee:
+                raise UserError(_('Select an employee before logging User Story time.'))
+            task._ft_check_story_time_owner(employee, user)
+            return
         if self.env.su or not task:
             return
         if self.env.user.has_group('base.group_system'):
@@ -436,19 +441,20 @@ class AccountAnalyticLine(models.Model):
                 'Please split your time into multiple entries.'
             ) % time_limit)
 
-    # Job-position buckets shown on the task form (Dev / QA / PM / BA / Trainee).
+    # Job-position buckets shown on the task form (Dev / QA / PM / TL / BA / Trainee).
     # The time limit applies to EACH bucket separately, mirroring the per-field
     # warning.
     _FT_BUCKET_LABELS = {
         'dev': 'Development',
         'qa': 'QA',
+        'tl': 'Technical Lead',
         'pm': 'Project Management',
         'ba': 'Business Analysis',
         'trainee': 'Trainee',
     }
 
     def _ft_line_bucket(self, employee):
-        """Return the dev/qa/pm/ba/trainee bucket for a line's employee, or False."""
+        """Return the dev/qa/pm/tl/ba/trainee bucket for a line's employee, or False."""
         return self.env['project.task']._ft_job_bucket(
             employee.sudo().job_id)
 

@@ -62,7 +62,7 @@
     # 19.0.0.1.3 caps Internal/External Call tasks at 3:00 hours per person
     # per task, and only lets a task's assignees log time on it (Settings
     # administrators and superuser jobs exempt). No new fields.
-    'version': '19.0.0.1.4',
+    'version': '19.0.0.1.5',
     'summary': 'project hours tracking',
     'category': 'Project',
     'author': 'Fingertip',
@@ -74,6 +74,7 @@
         'qa_testapp',
         'ft_sprint_management',
     ],
+    'assets': {'web.assets_backend': ['ft_task_hours_tracker/static/src/js/task_source_field.js']},
     'data': [
         'data/ir_cron_data.xml',
         'views/project_task_views.xml',

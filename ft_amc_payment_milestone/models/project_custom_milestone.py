@@ -85,6 +85,12 @@ def amc_fmt_hours(hours):
     return '%02d:%02d' % divmod(total, 60)
 
 
+# Finance may run the AMC milestone status buttons too (billing is theirs).
+FINANCE_GROUPS = (
+    'ft_pms_planning_workflow.group_pms_finance',
+    'ft_pms_planning_workflow.group_project_lock_finance',
+)
+
 class ProjectCustomMilestone(models.Model):
     _inherit = 'project.custom.milestone'
 
@@ -141,6 +147,11 @@ class ProjectCustomMilestone(models.Model):
              "of every task attached to this milestone - whatever month they "
              "were logged in: a task is billed in the month it was marked billable. "
              "Pending and rejected timesheets do not count.")
+    amc_billable_hours = fields.Float(
+        string='Total Billable Hours', compute='_compute_amc_billable_hours',
+        store=True, compute_sudo=True,
+        help="Sum of the Billable Hours of every task attached to this "
+             "milestone: the figure the customer is billed for.")
     # The pre-existing manual field. For AMC monthly milestones it mirrors
     # amc_hours so the Milestones tab and the central list (which already show
     # Hours Spent) need no second column; other milestones keep their manual
@@ -155,6 +166,16 @@ class ProjectCustomMilestone(models.Model):
         ondelete='set null',
         help="The monthly AMC timesheet report e-mailed when this milestone was completed.")
     amc_sent_on = fields.Datetime(string='E-mail Sent On', readonly=True, copy=False)
+    # amc_sent_on is stamped when the e-mail is QUEUED (milestone completed).
+    # This one is the moment the mail server actually SENT it (the report's
+    # Sent state / sent_on). The tasks' Billed status follows the milestone
+    # status, not this date. Not
+    # shown anywhere.
+    amc_email_sent_date = fields.Datetime(
+        string='E-mail Sent Date', compute='_compute_amc_email_sent_date',
+        store=True, compute_sudo=True, copy=False,
+        help="When the milestone's timesheet e-mail was actually sent to the "
+             "customer. Empty while it is only queued, or if it failed.")
     # The generated task Excel. Holding it in a Many2one (rather than flagging
     # ir.attachment or matching on the file name) tells the generated file
     # apart from anything a user drops into Attachments by hand, survives a
@@ -210,6 +231,19 @@ class ProjectCustomMilestone(models.Model):
             # _collect_lines so non-timesheet analytic lines never count.
             milestone.amc_hours = sum(
                 task._ft_amc_approved_hours() for task in milestone.amc_task_ids)
+
+    @api.depends('amc_report_id.state', 'amc_report_id.sent_on')
+    def _compute_amc_email_sent_date(self):
+        for milestone in self:
+            report = milestone.amc_report_id
+            milestone.amc_email_sent_date = (
+                report.sent_on if report.state == 'sent' else False)
+
+    @api.depends('amc_task_ids', 'amc_task_ids.ft_billable_hours')
+    def _compute_amc_billable_hours(self):
+        for milestone in self:
+            milestone.amc_billable_hours = sum(
+                milestone.amc_task_ids.mapped('ft_billable_hours'))
 
     @api.depends('amc_hours', 'is_amc_monthly')
     def _compute_hours_spent(self):
@@ -278,7 +312,26 @@ class ProjectCustomMilestone(models.Model):
         if self.env.su:
             return True
         user = self.env.user
-        return any(user.has_group(group) for group in MANAGER_GROUPS)
+        if any(user.has_group(group) for group in MANAGER_GROUPS):
+            return True
+        # A finance group that is not installed is simply skipped.
+        return any(self.env.ref(group, raise_if_not_found=False)
+                   and user.has_group(group) for group in FINANCE_GROUPS)
+
+    def action_open_milestone_form(self):
+        """Milestones tab of the project: open the milestone in its own form,
+        the one of Project > Milestones, with the same buttons and the same
+        editable fields. The inline pop-up of the tab is read-only for users
+        who may not edit the project itself (Finance)."""
+        self.ensure_one()
+        return {
+            'type': 'ir.actions.act_window',
+            'name': self.display_name,
+            'res_model': self._name,
+            'res_id': self.id,
+            'view_mode': 'form',
+            'target': 'current',
+        }
 
     def _amc_check_manager(self):
         """Mark Completed / Generate Task Excel: report managers or the
@@ -345,7 +398,22 @@ class ProjectCustomMilestone(models.Model):
                 lambda m: m.is_amc_monthly and before.get(m.id) != 'completed')
             for milestone in just_completed:
                 milestone._amc_on_completed()
+        if 'status' in vals:
+            self._amc_sync_task_billing(before)
         return res
+
+    def _amc_sync_task_billing(self, before):
+        """Billing Status of the month's tasks follows the milestone: Billed
+        as soon as it is Completed (or later), back to Non Billed when it is
+        reopened to Not Started. Rejected tasks are left alone."""
+        for milestone in self.filtered('is_amc_monthly'):
+            was_open = before.get(milestone.id) in (False, 'not_started')
+            is_open = milestone.status in (False, 'not_started')
+            if was_open == is_open:
+                continue
+            old, new = ('billed', 'non_billed') if is_open else ('non_billed', 'billed')
+            milestone.sudo().amc_task_ids.filtered(
+                lambda t: t.ft_billing_status == old).write({'ft_billing_status': new})
 
     # ------------------------------------------------------------------
     # Kick-off sync (project_date_extension) - AMC monthly milestones excluded

@@ -92,8 +92,11 @@ class ProjectTask(models.Model):
     ft_deploy_state = fields.Selection([
         ('deployed', 'Billable'),
         ('to_deploy', 'To Bill'),
+        ('billed', 'Billed'),
     ], string='Billable', compute='_compute_ft_deploy_state',
-        help="Billable, or To Bill (AMC-approved and completed but not yet marked billable).")
+        help="To Bill (AMC-approved and completed but not yet marked billable), "
+             "Billable, or Billed: its payment milestone is Completed (or "
+             "Invoice Raised / Partially Paid / Paid).")
     ft_can_deploy = fields.Boolean(
         string='Can Mark Billable', compute='_compute_ft_can_deploy',
         help="The current user may mark / undo billable status on this task: it "
@@ -113,11 +116,16 @@ class ProjectTask(models.Model):
     def _compute_ft_billable_selection(self):
         self.ft_billable_selection = False
 
-    @api.depends('ft_deployed', 'pwf_amc_approval', 'stage_id', 'project_id.ft_project_type')
+    @api.depends('ft_deployed', 'pwf_amc_approval', 'stage_id', 'project_id.ft_project_type',
+                 'custom_milestone_id.status')
     def _compute_ft_deploy_state(self):
         for task in self:
             if task.ft_deployed:
-                task.ft_deploy_state = 'deployed'
+                # Billed once its payment milestone is Completed (or any
+                # later status: Invoice Raised, Partially Paid, Paid).
+                status = task.sudo().custom_milestone_id.status
+                task.ft_deploy_state = (
+                    'billed' if status and status != 'not_started' else 'deployed')
             elif (task.sudo().project_id.ft_project_type == 'amc'
                     and task.pwf_amc_approval == 'approved'
                     and task.pwf_amc_is_completed):
@@ -388,6 +396,8 @@ class ProjectTask(models.Model):
                     "Attached to payment milestone '%s' (billable month).",
                     milestone.display_name), subtype_xmlid='mail.mt_note')
             if milestone.status not in AMC_OPEN_STATUSES:
+                if task.ft_billing_status == 'non_billed':
+                    task.sudo().write({'ft_billing_status': 'billed'})
                 # The customer already received this month's list: say so
                 # rather than silently changing the billed hours.
                 milestone.message_post(body=_(

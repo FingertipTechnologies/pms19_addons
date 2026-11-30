@@ -52,7 +52,7 @@
                     </attribute>
                     <attribute name="domain">
                         [('project_id', '=', project_id),
-                        ('stage_id.name', 'in', ['Planned', 'Working', 'Testing']),
+                        ('stage_id.name', 'in', ['Planned', 'Working', 'Testing', 'Reopen']),
                         ('state', 'not in', ['1_done', '1_canceled', '1_deployed'])]
                     </attribute>
                     <!-- Required whenever a project is set, which is what makes
@@ -119,7 +119,7 @@
                     </attribute>
                     <attribute name="domain">
                         [('project_id', '=', project_id),
-                        ('stage_id.name', 'in', ['Planned', 'Working', 'Testing']),
+                        ('stage_id.name', 'in', ['Planned', 'Working', 'Testing', 'Reopen']),
                         ('state', 'not in', ['1_done', '1_canceled', '1_deployed'])]
                     </attribute>
                     <!-- Required whenever a project is set, which is what makes

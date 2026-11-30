@@ -109,7 +109,7 @@ FILTER_UNASSIGNED = 'unassigned'
 # would silently fall 251 short of Open Tasks.
 OPEN_STAGE_BUCKETS = (
     ('planned', 'exact', ('planned',)),
-    ('working', 'exact', ('working',)),
+    ('working', 'exact', ('working', 'reopen')),
     ('testing', 'exact', ('testing',)),
     ('dependency', 'contains', ('dependenc',)),
 )
@@ -1486,7 +1486,7 @@ class FtProjectDashboard(models.TransientModel):
                         task.ft_total_hours_taken or 0.0
                 else:
                     values['open_estimated_hours'] += estimate
-                    if stage_name == 'working':
+                    if stage_name in ('working', 'reopen'):
                         values['working_task_count'] += 1
                     elif stage_name == 'planned':
                         values['planned_task_count'] += 1

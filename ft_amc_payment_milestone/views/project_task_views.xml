@@ -28,7 +28,8 @@
                        readonly="1" optional="show"
                        invisible="ft_project_type != 'amc'"
                        decoration-success="ft_deploy_state == 'deployed'"
-                       decoration-warning="ft_deploy_state == 'to_deploy'"/>
+                       decoration-warning="ft_deploy_state == 'to_deploy'"
+                       decoration-info="ft_deploy_state == 'billed'"/>
                 <field name="ft_deployed_date" optional="hide"/>
                 <field name="custom_milestone_id" string="Payment Milestone" optional="show"
                        domain="[('project_id', '=', project_id), ('is_amc_monthly', '=', True), ('status', '=', 'not_started')]"
@@ -60,7 +61,8 @@
                 <group string="Billable Status" name="ft_amc_deployment">
                     <field name="ft_deploy_state" widget="badge" readonly="1"
                            decoration-success="ft_deploy_state == 'deployed'"
-                           decoration-warning="ft_deploy_state == 'to_deploy'"/>
+                           decoration-warning="ft_deploy_state == 'to_deploy'"
+                           decoration-info="ft_deploy_state == 'billed'"/>
                     <field name="ft_deployed_date" readonly="1" invisible="not ft_deployed"/>
                     <field name="ft_deployed_by_id" readonly="1" widget="many2one_avatar_user"
                            invisible="not ft_deployed"/>
@@ -78,8 +80,13 @@
         <field name="arch" type="xml">
             <filter name="pwf_amc_rejected" position="after">
                 <separator/>
-                <!-- Deployed = Status 1_deployed (equivalent to ft_deployed = True). -->
-                <filter string="Billable" name="ft_amc_deployed" domain="[('state', '=', '1_deployed')]"/>
+                <!-- Billable = marked billable and its payment milestone is not
+                     Completed yet (once it is, the task is Billed). -->
+                <filter string="Billable" name="ft_amc_deployed"
+                        domain="[('ft_deployed', '=', True), '|', ('custom_milestone_id', '=', False), ('custom_milestone_id.status', 'in', (False, 'not_started'))]"/>
+                <!-- Billed = billable and its payment milestone is Completed or later. -->
+                <filter string="Billed" name="ft_amc_billed"
+                        domain="[('ft_deployed', '=', True), ('custom_milestone_id.status', 'not in', (False, 'not_started'))]"/>
                 <!-- To Deploy = AMC, approved, completed, not yet deployed. -->
                 <filter string="To Bill" name="ft_amc_to_deploy"
                         domain="[

@@ -60,6 +60,11 @@
                         This task has exceeded the allowed PM hours. Please create a new task to continue the work.
                     </small>
                         </div>
+                        <field name="ft_tl_hours" widget="float_time"/>
+                        <field name="ft_tl_hours_exceeded" invisible="1"/>
+                        <div invisible="not ft_tl_hours_exceeded or not ft_allow_billable" colspan="2">
+                            <small class="text-danger">TL hours time limit reached. Create a new task to continue the work.</small>
+                        </div>
                         <field name="ft_ba_hours" string="BA Hours" widget="float_time" readonly="1" />
                         <div invisible="not ft_ba_hours_exceeded or not ft_allow_billable" colspan="2">
                             <small class="text-danger">
@@ -94,6 +99,10 @@
                 </group>
             </xpath>
 
+            <xpath expr="//field[@name='task_source']" position="attributes">
+                <attribute name="widget">ft_task_source</attribute>
+            </xpath>
+
             <!-- Re-arrange columns. Anchor on user_ids (Assignees): the base
                  form has a hidden project_id near the top, so anchoring on
                  project_id would drop the field outside the group.
@@ -101,6 +110,7 @@
                  right column after Estimated (where Module used to be). -->
             <xpath expr="//field[@name='user_ids']" position="before">
                 <field name="module_id" position="move"/>
+                <field name="ft_code_review_done" invisible="task_type != 'user_story'"/>
             </xpath>
             <xpath expr="//field[@name='estimated']" position="after">
                 <field name="sprint_id" position="move"/>
@@ -245,4 +255,24 @@
     </record>
 
 
+    <record id="view_task_source_quick_roles" model="ir.ui.view">
+        <field name="name">project.task.source.quick.roles</field>
+        <field name="model">project.task</field>
+        <field name="inherit_id" ref="bt_project_customization.view_quick_create_task_module"/>
+        <field name="arch" type="xml">
+            <field name="task_source" position="attributes">
+                <attribute name="widget">ft_task_source</attribute>
+            </field>
+        </field>
+    </record>
+    <record id="view_task_source_list_roles" model="ir.ui.view">
+        <field name="name">project.task.source.list.roles</field>
+        <field name="model">project.task</field>
+        <field name="inherit_id" ref="bt_project_customization.view_task_list_module_column"/>
+        <field name="arch" type="xml">
+            <field name="task_source" position="attributes">
+                <attribute name="widget">ft_task_source</attribute>
+            </field>
+        </field>
+    </record>
 </odoo>

@@ -12,6 +12,8 @@ def lifecycle_values(old, new, now, first_completed=False, first_development=Fal
         values['ft_working_start'] = now
         if old and old != 'planned':
             values['ft_last_reopen_date'] = now
+    if new == 'reopen':
+        values['ft_last_reopen_date'] = now
     if new == 'testing':
         values['ft_testing_start'] = now
     if new == 'completed':

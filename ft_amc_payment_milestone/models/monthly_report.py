@@ -35,6 +35,15 @@ _logger = logging.getLogger(__name__)
 # milestone-driven months alone.
 REPORT_CRON_CONTEXT_KEY = 'ft_amc_report_cron'
 
+# Always in CC of the payment-milestone e-mails (the monthly send on the
+# Monthly E-mail Day, and a manual send of a month that has a milestone).
+AMC_MILESTONE_CC_EMAILS = (
+    'finance@fingertipplus.com',
+    'sunil@fingertipplus.com',
+    'rashidha@fingertipplus.com',
+    'shebin@fingertipplus.com',
+)
+
 
 class AmcMonthlyReport(models.Model):
     _inherit = 'ft.amc.monthly.report'
@@ -84,6 +93,32 @@ class AmcMonthlyReport(models.Model):
                 "cover %(period)s.",
                 project=project.display_name, start=project.date_start,
                 end=project.date or _('open'), period=self.period_label))
+
+    def write(self, vals):
+        """A report sent without going through the milestone (Send Now on
+        the report itself) is linked to its month's milestone once it is
+        Sent, so the milestone's E-mail Sent Date - and with it the tasks'
+        Billed status - follows that send too."""
+        res = super().write(vals)
+        if vals.get('state') == 'sent':
+            for report in self:
+                milestone = report._amc_monthly_milestone()
+                if milestone and milestone.amc_report_id != report:
+                    milestone.sudo().write({'amc_report_id': report.id})
+        return res
+
+    def _get_recipients(self):
+        """Milestone months: the fixed internal addresses are added to CC
+        (unless already a recipient)."""
+        to_emails, cc_emails = super()._get_recipients()
+        if self._amc_monthly_milestone():
+            to_list = [e for e in to_emails.split(',') if e]
+            cc_list = [e for e in cc_emails.split(',') if e]
+            for email in AMC_MILESTONE_CC_EMAILS:
+                if email not in to_list and email not in cc_list:
+                    cc_list.append(email)
+            cc_emails = ','.join(cc_list)
+        return to_emails, cc_emails
 
     def _find_tasks(self):
         self.ensure_one()

@@ -17,6 +17,11 @@
         <field name="arch" type="xml">
             <xpath expr="//page[@name='qa_milestones']//field[@name='custom_milestone_ids']/list/field[@name='hours_spent']" position="before">
                 <field name="is_amc_monthly" column_invisible="1"/>
+                <!-- Opens the milestone's own form (same as Project >
+                     Milestones): editable there even for users who cannot
+                     edit the project, e.g. Finance. -->
+                <button name="action_open_milestone_form" type="object"
+                        icon="fa-pencil-square-o" title="Open / Edit milestone"/>
             </xpath>
             <!-- Hours Spent mirrors the approved hours on AMC monthly rows and
                  is computed there; manual on every other milestone. -->

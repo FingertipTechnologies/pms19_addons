@@ -5,3 +5,5 @@ from . import hr_employee
 from . import res_config_settings
 
 from . import task_lifecycle
+
+from . import user_story_roles

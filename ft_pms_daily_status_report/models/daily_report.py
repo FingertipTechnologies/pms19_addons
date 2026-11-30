@@ -77,13 +77,25 @@ class FtPmsDailyReport(models.AbstractModel):
         Project = self.env['project.project'].sudo().with_context(active_test=False)
         projects = Project.browse([p['project_id'] for p in matrix['projects']])
         projects.fetch(['name', 'user_id', 'technical_lead_id', 'stage_id'])
+        # Red = CURRENTLY overdue only: a stage the project has not reached
+        # yet whose planned date (extensions included) has passed. A stage
+        # that was late in the past, or whose date has since been moved to a
+        # future day, still counts in Overdue Days but is not highlighted.
+        # Stages before the current one that were skipped are not overdue.
+        today = self._report_date()
         rows = {}
         for data in matrix['projects']:
             project = Project.browse(data['project_id'])
-            overdue_cells = sorted(
-                ((key, cell['overdue_days']) for key, cell in data['cells'].items()
-                 if cell['overdue_days'] > 0),
-                key=lambda kc: (stage_seq.get(kc[0], 0), kc[0]))
+            current_seq = stage_seq.get(str(data['current_stage_id'] or ''))
+            overdue_cells = []
+            for key, cell in data['cells'].items():
+                planned = fields.Date.to_date(cell.get('planned_date') or False)
+                if (planned and planned < today
+                        and not cell.get('actual_entry_date')
+                        and (current_seq is None
+                             or stage_seq.get(key, 0) > current_seq)):
+                    overdue_cells.append((key, (today - planned).days))
+            overdue_cells.sort(key=lambda kc: (stage_seq.get(kc[0], 0), kc[0]))
             current_key = (str(data['current_stage_id'])
                            if data['current_stage_id'] else '')
             rows[project] = {
@@ -96,7 +108,7 @@ class FtPmsDailyReport(models.AbstractModel):
                                   or project.stage_id.name or ''),
                 'total_days_worked': data['total_days_worked'],
                 'total_overdue_days': data['total_overdue_days'],
-                'is_overdue': data['is_overdue'],
+                'is_overdue': bool(overdue_cells),
                 'overdue_stages': ', '.join(
                     "%s %sd" % (stage_name.get(key, key), days)
                     for key, days in overdue_cells),
@@ -109,12 +121,20 @@ class FtPmsDailyReport(models.AbstractModel):
         project, in the dashboard's order (most overdue first)."""
         data = self.env['ft.amc.overdue.dashboard'].sudo().get_dashboard_data(
             {'include_closed': False, 'overdue_only': False})
+        # Red = CURRENTLY overdue only: the task's CURRENT deadline has
+        # passed. The dashboard counts from the ORIGINAL deadline, so a task
+        # whose deadline was moved to a future day stayed red there; here it
+        # is on track again. Overdue Days are counted from the current
+        # deadline for the same reason.
+        today = self._report_date()
         by_project_id = defaultdict(list)
         for row in data['rows']:
             row = dict(row)
             row['project_url'] = self._project_url(row['project_id'])
             row['task_url'] = self._task_url(row['project_id'], row['id'])
-            row['is_overdue'] = row['overdue_days'] is not None
+            deadline = fields.Date.to_date(row.get('deadline'))
+            row['is_overdue'] = bool(deadline) and deadline < today
+            row['overdue_days'] = (today - deadline).days if row['is_overdue'] else None
             by_project_id[row['project_id']].append(row)
         Project = self.env['project.project'].sudo()
         projects = Project.browse(list(by_project_id))
@@ -163,7 +183,8 @@ class FtPmsDailyReport(models.AbstractModel):
         for user, data in per_user.items():
             impl_rows = sorted(
                 data['implementation'],
-                key=lambda r: (-r['total_overdue_days'], r['name'].lower()))
+                key=lambda r: (not r['is_overdue'], -r['total_overdue_days'],
+                               r['name'].lower()))
             amc_rows = sorted(
                 data['amc'],
                 key=lambda r: (r['overdue_days'] is None, -(r['overdue_days'] or 0),
@@ -180,7 +201,6 @@ class FtPmsDailyReport(models.AbstractModel):
                     'rows': impl_rows,
                     'count': len(impl_rows),
                     'overdue_count': len(impl_overdue),
-                    'overdue_days': sum(r['total_overdue_days'] for r in impl_overdue),
                     'attach': len(impl_rows) > limit,
                 },
                 'amc': {
@@ -188,7 +208,6 @@ class FtPmsDailyReport(models.AbstractModel):
                     'project_count': len({r['project_id'] for r in amc_rows}),
                     'count': len(amc_rows),
                     'overdue_count': len(amc_overdue),
-                    'overdue_days': sum(r['overdue_days'] for r in amc_overdue),
                     'attach': len(amc_rows) > limit,
                 },
             }

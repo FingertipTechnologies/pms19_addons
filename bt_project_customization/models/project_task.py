@@ -85,7 +85,7 @@ PROJECT_COORDINATOR_JOB_NAMES = (
 PROJECT_MANAGER_JOB_NAMES = (
     'project manager',
 )
-USER_STORY_STAGE_NAMES = ('planned', 'working', 'testing', 'completed')
+USER_STORY_STAGE_NAMES = ('planned', 'working', 'testing', 'reopen', 'completed')
 PLANNED_CREATE_JOB_NAMES = (
     'project manager',
     'technical lead',
@@ -594,6 +594,7 @@ class ProjectTask(models.Model):
             # rather than at a role rule that would not help them.
             self._check_reopen_via_wizard(vals['stage_id'])
             self._check_planned_stage_write(vals['stage_id'])
+            self._check_rework_stage_write(vals['stage_id'])
             self._check_user_story_stage_move(vals['stage_id'])
 
         # Count reopens: a task leaving a delivered stage for an open one is
@@ -635,9 +636,12 @@ class ProjectTask(models.Model):
                 'ft_deadline_change_count': task.ft_deadline_change_count + 1,
             })
         now = fields.Datetime.now()
+        # Working, or Reopen: the rework stage a task goes to instead of
+        # going back to Working.
         moved_to_working = self.filtered(
-            lambda t: (not was_working.get(t.id)
-                       and (t.stage_id.name or '').strip().lower() == 'working')
+            lambda t: (t.stage_id.id != was_stage.get(t.id)
+                       and (t.stage_id.name or '').strip().lower()
+                       in ('working', 'reopen'))
         )
         stage_changed = self.filtered(
             lambda t: t.stage_id.id != was_stage.get(t.id))
@@ -652,6 +656,11 @@ class ProjectTask(models.Model):
                 # to Working; it no longer needs an incorrect first completion.
                 (was_testing.get(t.id)
                  and (t.stage_id.name or '').strip().lower() == 'working')
+                # Every entry into the Reopen stage is a reopen, whatever the
+                # task type and wherever it came from (Testing, Completed, a
+                # re-opened bug).
+                or (t.stage_id.id != was_stage.get(t.id)
+                    and (t.stage_id.name or '').strip().lower() == 'reopen')
                 # Preserve the existing Completed -> open behaviour for every
                 # other task type.
                 or (t.task_type != 'user_story'
@@ -1087,10 +1096,20 @@ class ProjectTask(models.Model):
         if target_stage_id and target_stage_id in final_ids:
             return
         if any(task.stage_id.id in final_ids for task in self):
+            # A completed task is reopened by moving it to the Reopen status:
+            # testers, the Project Manager / Coordinator and administrators.
+            target = self.env['project.task.type'].browse(target_stage_id).exists()
+            if (target.name or '').strip().lower() == 'reopen':
+                employee = self.env.user.sudo().employee_id
+                job_name = (employee.job_id.name or '').strip().lower() if employee else ''
+                if (job_name in TESTER_JOB_NAMES
+                        or all(task._ft_user_can_reopen() for task in self)):
+                    return
+                raise UserError(_(
+                    "Only a Tester, the Project Manager or a Project "
+                    "Coordinator can reopen a completed task."))
             raise UserError(_(
-                "Use 'Reopen for Rework' to reopen a completed task: the "
-                "Project Manager must set a new future deadline."
-            ))
+                "A completed task can only be moved to the Reopen status."))
 
     def _check_final_stage_deadline_change(self, new_deadline):
         """Only the PM may change the deadline of a task in a final stage."""
@@ -1166,6 +1185,46 @@ class ProjectTask(models.Model):
             stage = stage.sudo().exists()
         return stage
 
+    def _ft_reopen_stage(self):
+        """The Reopen (rework) stage of the task's project, falling back to
+        ft_sprint_management's shared Reopen stage."""
+        self.ensure_one()
+        Stage = self.env['project.task.type'].sudo()
+        stage = Stage.browse()
+        if self.project_id:
+            stage = Stage.search([
+                ('project_ids', 'in', self.project_id.id),
+                ('name', '=ilike', 'reopen'),
+            ], order='sequence, id', limit=1)
+        if not stage:
+            stage = self.env.ref('ft_sprint_management.task_stage_reopen',
+                                 raise_if_not_found=False) or Stage.browse()
+            stage = stage.sudo().exists()
+        return stage
+
+    def _ft_reopen_for_bug(self, bug_name=None):
+        """A bug of the task was re-opened: a task in Testing or Completed
+        goes to Reopen by itself. Planned / Working / Reopen tasks, and
+        cancelled ones, are left where they are. The deadline is not touched."""
+        final_ids = set(self._ft_final_stage_ids())
+        for task in self.sudo():
+            stage_name = (task.stage_id.name or '').strip().lower()
+            if task.state == '1_canceled' or not (
+                    stage_name == 'testing' or task.stage_id.id in final_ids):
+                continue
+            reopen = task._ft_reopen_stage()
+            if not reopen:
+                continue
+            task.with_context(**{
+                FT_REOPEN_CTX_KEY: True,
+                FT_REAL_UID_CTX_KEY: self.env.uid,
+            }).write({'stage_id': reopen.id})
+            task.message_post(
+                body=_("Moved to Reopen: bug %s was re-opened.", bug_name or ''),
+                author_id=self.env.user.partner_id.id,
+                message_type='comment', subtype_xmlid='mail.mt_note')
+        return True
+
     def action_ft_open_reopen_wizard(self):
         """Header button: open "Reopen for Rework" for a completed task."""
         self.ensure_one()
@@ -1182,7 +1241,7 @@ class ProjectTask(models.Model):
         }
 
     def _ft_reopen_for_rework(self, new_deadline, reason=None):
-        """Reopen this completed task into Working with a new deadline.
+        """Reopen this completed task into Reopen with a new deadline.
 
         Permission and deadline are checked first, so nothing is written on
         failure. The write itself is ONE sudo write of stage + deadline:
@@ -1198,10 +1257,10 @@ class ProjectTask(models.Model):
             raise UserError(_("Only a completed task can be reopened."))
         reason = (reason or '').strip()
         self._ft_validate_reopen_deadline(new_deadline)
-        working = self._ft_working_stage()
+        working = self._ft_reopen_stage()
         if not working:
             raise UserError(_(
-                "No Working stage was found for project %s.") % (
+                "No Reopen stage was found for project %s.") % (
                 self.project_id.display_name or ''))
         log_reason = 'Reopened for rework'
         if reason:
@@ -1443,6 +1502,36 @@ class ProjectTask(models.Model):
                 "An existing task cannot be moved back to Planned."
             ))
 
+    def _check_rework_stage_write(self, target_stage_id):
+        """Working is entered once, from Planned; rework goes to Reopen.
+
+        * Working: only from Planned. A task that has left Working never
+          goes back to it.
+        * Reopen: only from Testing, or from Completed through "Reopen for
+          Rework" (a sudo write, exempt like every system write here).
+        Every task type and every user; superuser is exempt.
+        """
+        if self.env.su:
+            return
+        target = self.env['project.task.type'].browse(target_stage_id).exists()
+        target_name = (target.name or '').strip().lower() if target else ''
+        if target_name not in ('working', 'reopen'):
+            return
+        for task in self:
+            source_name = (task.stage_id.name or '').strip().lower()
+            if source_name == target_name or not task.stage_id:
+                continue
+            if target_name == 'working' and source_name != 'planned':
+                raise UserError(_(
+                    "A task cannot be moved back to Working. Use the Reopen "
+                    "status for rework: Testing → Reopen → Testing → "
+                    "Completed.\n\nTask: %s", task.name or ''))
+            if (target_name == 'reopen' and source_name != 'testing'
+                    and not task.ft_is_in_final_stage):
+                raise UserError(_(
+                    "Only a task in Testing or Completed can be moved to "
+                    "Reopen.\n\nTask: %s", task.name or ''))
+
     def _check_user_story_stage_move(self, target_stage_id):
         """Enforce the User Story workflow and its developer/tester ownership.
 
@@ -1484,8 +1573,10 @@ class ProjectTask(models.Model):
             return
 
         allowed_by_role = {
-            'developer': {('planned', 'working'), ('working', 'testing')},
-            'tester': {('testing', 'working'), ('testing', 'completed')},
+            'developer': {('planned', 'working'), ('working', 'testing'),
+                          ('reopen', 'testing')},
+            'tester': {('testing', 'reopen'), ('testing', 'completed'),
+                       ('completed', 'reopen')},
         }
         if job_name in DEVELOPER_JOB_NAMES:
             role = 'developer'
@@ -1502,14 +1593,16 @@ class ProjectTask(models.Model):
                     or target_name not in USER_STORY_STAGE_NAMES):
                 raise ValidationError(_(
                     "User Story tasks must use this status flow: "
-                    "Planned → Working → Testing → Completed."
+                    "Planned → Working → Testing → Completed, with "
+                    "Testing → Reopen → Testing for rework."
                 ))
 
             transition = (source_name, target_name)
             if role == 'developer' and self.env.user not in task.user_ids:
                 raise UserError(_(
                     "Only a developer assigned to this User Story can move it "
-                    "from Planned to Working or from Working to Testing."
+                    "from Planned to Working, or from Working / Reopen to "
+                    "Testing."
                 ))
             if not role or transition not in allowed_by_role[role]:
                 if target_name == 'completed':
@@ -1521,13 +1614,14 @@ class ProjectTask(models.Model):
                 if role == 'developer':
                     raise UserError(_(
                         "Developers can move an assigned User Story only from "
-                        "Planned to Working or from Working to Testing. They "
-                        "cannot skip Testing or move it backwards."
+                        "Planned to Working, or from Working / Reopen to "
+                        "Testing. They cannot skip Testing or move it backwards."
                     ))
                 if role == 'tester':
                     raise UserError(_(
                         "Testers can move a User Story only from Testing to "
-                        "Completed, or back from Testing to Working for rework."
+                        "Completed, or from Testing / Completed to Reopen "
+                        "for rework."
                     ))
                 raise UserError(_(
                     "Only an assigned Developer, a Tester or a Project "

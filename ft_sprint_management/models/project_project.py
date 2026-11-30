@@ -13,6 +13,7 @@ PMS_TASK_STAGE_XMLIDS = (
     'ft_sprint_management.task_stage_planned',
     'ft_sprint_management.task_stage_working',
     'ft_sprint_management.task_stage_testing',
+    'ft_sprint_management.task_stage_reopen',
     'ft_sprint_management.task_stage_completed',
 )
 

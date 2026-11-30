@@ -26,7 +26,13 @@ FT_AUTO_COMPLETE_BATCH_SIZE = 100
 # Any position whose name starts with "trainee" is classified as 'trainee'.
 FT_JOB_BUCKET_MAP = {
     'software developer': 'dev',
-    'technical lead': 'dev',
+    'technical lead': 'tl',
+    'team lead': 'tl',
+    'software engineer': 'dev',
+    'senior software developer': 'dev',
+    'junior software developer': 'dev',
+    'senior software engineer': 'dev',
+    'junior software engineer': 'dev',
     'software tester': 'qa',
     'testing lead': 'qa',
     'project manager': 'pm',
@@ -34,7 +40,7 @@ FT_JOB_BUCKET_MAP = {
     'project coordinator': 'pm',
     'business analyst': 'ba',
 }
-FT_BUCKETS = ('dev', 'qa', 'pm', 'ba', 'trainee')
+FT_BUCKETS = ('dev', 'qa', 'pm', 'tl', 'ba', 'trainee')
 # Job titles not listed above that still count as QA, matched on whole words.
 FT_QA_JOB_RE = re.compile(r'\b(qa|tester|testing|quality)\b')
 
@@ -129,7 +135,7 @@ class ProjectTask(models.Model):
         compute='_compute_ft_job_hours',
         store=False,
         readonly=True,
-        help='Hours logged on this task by Software Developer / Technical Lead employees.',
+        help='Hours logged on this task by Software Developer employees.',
     )
     ft_qa_hours = fields.Float(
         string='QA Hours',
@@ -145,6 +151,9 @@ class ProjectTask(models.Model):
         readonly=True,
         help='Hours logged on this task by Project Manager / Project Coordinator employees.',
     )
+    ft_tl_hours = fields.Float(string='TL Hours', compute='_compute_ft_job_hours', readonly=True)
+    ft_tl_hours_exceeded = fields.Boolean(compute='_compute_ft_job_hours')
+
     ft_ba_hours = fields.Float(
         string='BA Hours',
         compute='_compute_ft_job_hours',
@@ -219,7 +228,7 @@ class ProjectTask(models.Model):
 
     @api.model
     def _ft_job_bucket(self, job):
-        """Classify a job position into one of dev/qa/pm/ba/trainee by its name.
+        """Classify a job position into one of dev/qa/pm/tl/ba/trainee by its name.
         Returns False for any other (or empty) job position.
 
         Read the job name with sudo: hr.job is restricted to HR officers, but
@@ -259,6 +268,7 @@ class ProjectTask(models.Model):
                 bucket = self._ft_job_bucket(line.employee_id.sudo().job_id)
                 if bucket:
                     totals[bucket] += line.unit_amount
+            task.ft_tl_hours = totals['tl']
             task.ft_dev_hours = totals['dev']
             task.ft_qa_hours = totals['qa']
             task.ft_pm_hours = totals['pm']
@@ -266,6 +276,7 @@ class ProjectTask(models.Model):
             task.ft_trainee_hours = totals['trainee']
             # Testing uses a fixed 40-hour allowance instead of the generic role limit.
             role_limit = 40.0 if task.task_type == 'testing' else time_limit
+            task.ft_tl_hours_exceeded = (task.task_type == 'testing' or role_limit > 0) and totals['tl'] > role_limit
             task.ft_dev_hours_exceeded = (task.task_type == 'testing' or role_limit > 0) and totals['dev'] > role_limit
             task.ft_qa_hours_exceeded = (task.task_type == 'testing' or role_limit > 0) and totals['qa'] > role_limit
             task.ft_pm_hours_exceeded = (task.task_type == 'testing' or role_limit > 0) and totals['pm'] > role_limit
