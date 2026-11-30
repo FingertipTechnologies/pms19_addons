@@ -26,18 +26,8 @@ class ProjectTask(models.Model):
             if any(task._ft_job_bucket(line.employee_id.job_id) == 'dev'
                    and line.employee_id.user_id not in task.user_ids for line in logged):
                 raise ValidationError(_('Dev time already exists for another developer. Create a separate task instead of changing this task’s developer.'))
-            employees = task._ft_story_assignee_employees()
-            if not employees:
-                raise ValidationError(_(
-                    'No active employee is linked to %(user)s for this task’s company. '
-                    'Check Employee → Settings → Related User and the employee company.',
-                    user=task.user_ids.display_name))
-            if not any(task._ft_job_bucket(e.job_id) == 'dev' for e in employees):
-                raise ValidationError(_(
-                    'The employee linked to %(user)s must have a developer Job Position. '
-                    'Current position: %(jobs)s. Check the current Work details, not only the resume.',
-                    user=task.user_ids.display_name,
-                    jobs=', '.join(employees.mapped('job_id.name')) or _('Not set')))
+            # The assignee may hold ANY job position (PM, trainee, QA ...):
+            # no check on the position of the assigned employee.
 
     def _ft_story_assignee_employees(self):
         self.ensure_one()
