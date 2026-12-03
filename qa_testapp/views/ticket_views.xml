@@ -56,10 +56,10 @@
                             invisible="approval_state != 'pending_approval' or not is_current_user_approver"/>
                     <button name="action_in_progress" type="object" string="In Progress"
                             class="btn-primary"
-                            invisible="not is_dev_user or approval_state != 'approved' or status in ('in_progress', 'fixed', 'closed', 'rejected', 'unable_to_reproduce', 'duplicate', 'known_issue')"/>
+                            invisible="not can_progress_bug or approval_state != 'approved' or status in ('in_progress', 'fixed', 'closed', 'rejected', 'unable_to_reproduce', 'duplicate', 'known_issue')"/>
                     <button name="action_fixed" type="object" string="Fixed"
                             class="btn-success"
-                            invisible="not is_dev_user or approval_state != 'approved' or status in ('open', 'fixed', 'closed', 'rejected', 'unable_to_reproduce', 'duplicate', 'known_issue')"/>
+                            invisible="not can_progress_bug or approval_state != 'approved' or status in ('open', 'fixed', 'closed', 'rejected', 'unable_to_reproduce', 'duplicate', 'known_issue')"/>
                     <!-- Developer resolutions: from Open / In Progress / Re-Opened only.
                          Rejected asks for a reason (wizard). QA then closes or re-opens. -->
                     <button name="action_dev_reject_open_wizard" type="object" string="Invalid"
@@ -89,6 +89,7 @@
                            invisible="approval_state != 'approved'"/>
                     <field name="is_current_user_approver" invisible="1"/>
                     <field name="is_dev_user" invisible="1"/>
+                    <field name="can_progress_bug" invisible="1"/>
                     <field name="is_creator" invisible="1"/>
                     <field name="creator_unlocked" invisible="1"/>
                     <field name="can_manage_bug_reopen" invisible="1"/>

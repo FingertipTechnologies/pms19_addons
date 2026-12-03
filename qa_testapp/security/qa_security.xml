@@ -53,6 +53,17 @@
             <field name="comment">Internal user restricted to the Bugs and Timesheets menus, scoped to the projects listed in Bug Visibility Projects on the user form. Intended for external testers who need a normal (non-portal) login.</field>
         </record>
 
+        <!-- External developer: everything a Bug Only (External Tester) user
+             has - same menus, same mapped projects, same rules, through the
+             implied group - plus the In Progress / Fixed buttons on the
+             approved bugs assigned to them (models/ticket.py). -->
+        <record id="group_qa_external_developer" model="res.groups">
+            <field name="name">Bug Only (External Developer)</field>
+            <field name="privilege_id" ref="res_groups_privilege_qa_testapp"/>
+            <field name="implied_ids" eval="[(4, ref('qa_testapp.group_qa_bug_only'))]"/>
+            <field name="comment">Same restricted access as Bug Only (External Tester); can also move the approved bugs assigned to them to In Progress and Fixed.</field>
+        </record>
+
         <!-- Record rule: everyone can READ all bugs (visibility open to all users).
              Global rule (no groups) so it applies to every user. The per-group
              rules below now only restrict WRITE / CREATE / UNLINK. -->

@@ -214,10 +214,56 @@ class QATicket(models.Model):
     @api.depends('assignee_id')
     @api.depends_context('uid')
     def _compute_is_dev_user(self):
+        user = self.env.user
+        # An External Developer is a developer on the bugs of their mapped
+        # projects; a plain Bug Only (External Tester) never is.
+        ext_dev = user.has_group('qa_testapp.group_qa_external_developer')
         is_qa = self._is_junior_qa() or self._is_senior_qa() \
-            or self.env.user.has_group('qa_testapp.group_qa_bug_only')
+            or (user.has_group('qa_testapp.group_qa_bug_only') and not ext_dev)
         for rec in self:
-            rec.is_dev_user = bool(rec.assignee_id) and rec.assignee_id == self.env.user and not is_qa
+            rec.is_dev_user = (
+                bool(rec.assignee_id) and rec.assignee_id == user and not is_qa
+                and (not ext_dev or user in rec.project_id.sudo().qa_bug_only_user_ids))
+
+    can_progress_bug = fields.Boolean(
+        compute='_compute_can_progress_bug',
+        help="The current user may use In Progress / Fixed: the assigned "
+             "developer, or the assigned Bug Only (External Developer) user "
+             "inside their mapped projects.")
+
+    def _is_external_assignee(self):
+        """Current user is a Bug Only (External Developer), assigned to this approved bug,
+        whose project is one of their mapped projects."""
+        self.ensure_one()
+        user = self.env.user
+        return bool(
+            user.has_group('qa_testapp.group_qa_external_developer')
+            and self.approval_state == 'approved'
+            and self.assignee_id == user
+            and user in self.project_id.sudo().qa_bug_only_user_ids)
+
+    @api.depends('assignee_id', 'approval_state', 'project_id')
+    @api.depends_context('uid')
+    def _compute_can_progress_bug(self):
+        for rec in self:
+            rec.can_progress_bug = rec.is_dev_user or rec._is_external_assignee()
+
+    def _check_progress_allowed(self, new_status):
+        self._check_dev_resolution_allowed()
+
+    def _check_external_status_write(self, new_status):
+        """Backend guard for Bug Only users: whatever the route (button,
+        status bar, RPC), the status only changes for the assigned user,
+        on an approved bug of a mapped project, along the allowed steps."""
+        if self.env.su or not self.env.user.has_group('qa_testapp.group_qa_bug_only'):
+            return
+        for rec in self:
+            if rec.status == new_status:
+                continue
+            if not rec._is_external_assignee():
+                raise UserError(
+                    "Only the external developer assigned to bug %s can change "
+                    "its status, once it is approved and inside their mapped projects." % (rec.bug_id or '',))
 
     @api.depends('reopen_count', 'reopen_reason_ids.number')
     def _compute_latest_reopen_reason_id(self):
@@ -340,11 +386,11 @@ class QATicket(models.Model):
         user._bus_send('qa_testapp.bug_notification', {})
 
     def action_in_progress(self):
-        self._check_dev_resolution_allowed()
+        self._check_progress_allowed('in_progress')
         self.write({'status': 'in_progress'})
 
     def action_fixed(self):
-        self._check_dev_resolution_allowed()
+        self._check_progress_allowed('fixed')
         self.write({'status': 'fixed'})
 
     def action_closed(self):
@@ -518,8 +564,28 @@ class QATicket(models.Model):
             or user.has_group('base.group_system')
         )
 
+    @api.model
+    def _get_view_cache_key(self, view_id=None, view_type='form', **options):
+        # the view differs for External Developers (no New button)
+        return super()._get_view_cache_key(view_id, view_type, **options) + (
+            self.env.user.has_group('qa_testapp.group_qa_external_developer'),)
+
+    @api.model
+    def _get_view(self, view_id=None, view_type='form', **options):
+        """External Developers work on bugs but never raise them: no New
+        button on the bug list, kanban or form."""
+        arch, view = super()._get_view(view_id, view_type, **options)
+        if (view_type in ('list', 'form', 'kanban') and not self.env.su
+                and self.env.user.has_group('qa_testapp.group_qa_external_developer')):
+            arch.set('create', '0')
+            arch.set('duplicate', '0')
+        return arch, view
+
     @api.model_create_multi
     def create(self, vals_list):
+        if (not self.env.su
+                and self.env.user.has_group('qa_testapp.group_qa_external_developer')):
+            raise UserError("External developers cannot create bugs.")
         junior = self._is_junior_qa()
         for vals in vals_list:
             if not vals.get('task_id'):
@@ -561,6 +627,8 @@ class QATicket(models.Model):
                        if vals.get("status") in ('fixed', 'unable_to_reproduce', 'rejected',
                                                  'duplicate', 'known_issue')
                        else self.browse())
+        if 'status' in vals:
+            self._check_external_status_write(vals['status'])
         if vals.get("status") in ("known_issue",):
             self._check_dev_resolution_allowed()
         protected_fields = {
