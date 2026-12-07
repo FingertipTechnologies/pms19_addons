@@ -8,8 +8,7 @@
          or rejected; Implementation and General projects do not use task
          approval, so the form hides the buttons and the Approval section
          on their tasks, and the backend refuses them (the list header
-         buttons cannot be hidden per record). Tasks are approved (or
-         rejected) in any stage - approving never changes the stage. The approval is shown and actioned on the All
+         buttons cannot be hidden per record). Tasks can be approved or rejected only after completion. The approval is shown and actioned on the All
          Tasks list (bulk, via list header buttons acting on the selected
          rows) and on the task form.
          ================================================================ -->
@@ -29,10 +28,10 @@
                          SELECTION summary built by static/src/list_header_buttons. -->
                     <button name="action_pwf_amc_approve" type="object"
                             string="Approve" class="btn-primary"
-                            invisible="ft_project_type != 'amc' or pwf_amc_approval == 'approved'"/>
+                            invisible="not pwf_amc_is_completed or ft_project_type != 'amc' or pwf_amc_approval == 'approved'"/>
                     <button name="action_pwf_amc_reject" type="object"
                             string="Reject"
-                            invisible="ft_project_type != 'amc' or pwf_amc_approval == 'rejected'"/>
+                            invisible="not pwf_amc_is_completed or ft_project_type != 'amc' or pwf_amc_approval == 'rejected'"/>
                     <button name="action_pwf_amc_reset" type="object"
                             string="Reset Approval"
                             invisible="ft_project_type != 'amc' or not pwf_amc_approval"/>
@@ -40,6 +39,7 @@
             </xpath>
             <xpath expr="//field[@name='stage_id']" position="after">
                 <field name="ft_project_type" column_invisible="1"/>
+                <field name="pwf_amc_is_completed" column_invisible="1"/>
                 <!-- Per-cell: empty on non-AMC rows (old stored values too). -->
                 <field name="pwf_amc_approval" string="Approval"
                        widget="badge" readonly="1" optional="show"

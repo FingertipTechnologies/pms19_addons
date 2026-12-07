@@ -13,12 +13,14 @@ from dateutil.relativedelta import relativedelta
 from odoo import _, api, fields, models
 from odoo.tools.misc import format_date
 
+from odoo.addons.ft_sprint_management.models.week_utils import week_label
+
 from .daily_report import BUG_FIX_RED_PCT, UTILISATION_MONTHS, month_start
 
-DEV_WINDOW_DAYS = 60
+DEV_WINDOW_DAYS = 30
 PLAN_WEEKS = 12
 WORKING_DAYS = 5
-TIMESHEET_DAYS = 7   # days shown in the Timesheet e-mail, latest first
+TIMESHEET_DAYS = 15  # working days (Mon-Fri) shown in the Timesheet e-mail, latest first
 # PM / TL Recommendation of the weekly trainee review -> points.
 RECOMMENDATION_POINTS = {'c1': 100, 'c2': 50, 'c3': 20, 'c4': 0}
 # crm.lead.lead_source values that are paid advertising; the rest is organic.
@@ -27,6 +29,7 @@ LAKH = 100000.0
 # Words of a job position that make it a Sales position.
 SALES_WORDS = ('sales', 'business development')
 # Resource plan colours (average planned hours per working day).
+TOTAL_YELLOW = '#fff2b3'   # per-person total cells / rows
 PLAN_GREY, PLAN_YELLOW, PLAN_GREEN, PLAN_RED = '#dfe2e6', '#ffe699', '#c6e9d0', '#f8bcc0'
 
 
@@ -116,7 +119,16 @@ class FtPmsDailyReportInsights(models.AbstractModel):
 
     @api.model
     def _lakh(self, amount, company):
-        return "%s%.2f lakh" % (company.currency_id.symbol or '', (amount or 0.0) / LAKH)
+        """Full amount with the Indian digit grouping, e.g. ₹12,50,000."""
+        digits = "%d" % round(abs(amount or 0.0))
+        head, tail = digits[:-3], digits[-3:]
+        groups = []
+        while head:
+            groups.insert(0, head[-2:])
+            head = head[:-2]
+        return "%s%s%s" % ('-' if (amount or 0.0) < 0 else '',
+                           company.currency_id.symbol or '',
+                           ','.join(groups + [tail]))
 
     # ------------------------------------------------------------------
     # 3. Development Team Insights (developers, then TL and PM activity)
@@ -140,6 +152,7 @@ class FtPmsDailyReportInsights(models.AbstractModel):
         lines = self.env['account.analytic.line'].sudo().search([
             ('employee_id', 'in', employees.ids), ('project_id', '!=', False),
             ('date', '>=', start), ('date', '<=', report_date)])
+        # projects in the CLOSED stage are included too
         for line in lines:
             role = bucket[line.employee_id.id]
             hours = line.unit_amount or 0.0
@@ -170,7 +183,10 @@ class FtPmsDailyReportInsights(models.AbstractModel):
             if employee_id:
                 dev[employee_id]['reopened'] += 1
         rows = []
-        for data in sorted(dev.values(), key=lambda d: d['name'].lower()):
+        # highest Bug fix % first, developers without story hours last
+        for data in sorted(dev.values(), key=lambda d: (
+                not d['story'], -(d['bug'] / d['story'] if d['story'] else 0),
+                d['name'].lower())):
             if not (data['story'] or data['bug'] or data['internal']
                     or data['external'] or data['reopened']):
                 continue
@@ -183,42 +199,66 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                 cell(hours_of(data['external']), num=True),
                 cell(data['reopened'], num=True),
                 cell(hours_of(data['reopen_hours']), num=True),
-                cell('%.1f%%' % pct if pct is not None else None,
+                cell(hours_of(data['story'] + data['bug'] + data['internal']
+                              + data['external']), num=True, bg=TOTAL_YELLOW),
+                cell('%.0f%%' % pct if pct is not None else None,
                      red=(pct or 0) > BUG_FIX_RED_PCT, num=True)])
         dev_section = self._section(
             'developers', _("Developer activity"),
             [_("Developer"), _("User stories"), _("Story hours"), _("Bug fix h"),
              _("Internal h"), _("External h"), _("Reopened issues"),
-             _("Reopen h"), _("Bug fix %")],
+             _("Reopen h"), _("Total h"), _("Bug fix %")],
             rows,
             note=_("Classified from the Task Type and Task Status saved on each "
                    "time entry: User Story + Working = story hours, any other "
                    "status on a User Story = bug fix hours; Internal Call and "
                    "External Call hours are shown separately. Reopen hours are "
-                   "included in the logged hours. Bug fix %% = bug fix hours ÷ "
+                   "included in the logged hours. Total h (yellow) = story + "
+                   "bug fix + internal + external hours. Sorted by Bug fix %% "
+                   "highest first. Bug fix %% = bug fix hours ÷ "
                    "story hours × 100; above %s%% appears in red, a zero "
                    "denominator displays a dash.", BUG_FIX_RED_PCT))
 
         def lead_section(role, key, title, who, acts, hours):
-            data = lead[role]
+            """One line per person and project: person A-Z, then the highest
+            user story hours first, closed by a yellow total row per person."""
+            data = {k: v for k, v in lead[role].items() if v['story'] or v['hours']}
+            rows = []
+            people = sorted({emp for emp, _p in data},
+                            key=lambda e: (e.name or '').lower())
+            for emp in people:
+                own = sorted(((p, v) for (e, p), v in data.items() if e == emp),
+                             key=lambda pv: (-pv[1]['story'], (pv[0].name or '').lower()))
+                for project, v in own:
+                    rows.append([
+                        cell(emp.name), cell(project.name),
+                        cell(len(v['stories']), num=True),
+                        cell(hours_of(v['story']), num=True),
+                        cell(len(v['acts']), num=True),
+                        cell(hours_of(v['hours']), num=True),
+                        cell(hours_of(v['story'] + v['hours']), num=True)])
+                story = sum(v['story'] for _p, v in own)
+                act = sum(v['hours'] for _p, v in own)
+                rows.append([cell(value, num=True, bg=TOTAL_YELLOW) for value in (
+                    _("%s – Total", emp.name), _("%s project(s)", len(own)),
+                    sum(len(v['stories']) for _p, v in own), hours_of(story),
+                    sum(len(v['acts']) for _p, v in own), hours_of(act),
+                    hours_of(story + act))])
             return self._section(
                 key, title,
                 [who, _("Project name"), _("User stories"), _("User story hours"),
-                 acts, hours],
-                [[cell(emp.name), cell(project.name),
-                  cell(len(data[(emp, project)]['stories']), num=True),
-                  cell(hours_of(data[(emp, project)]['story']), num=True),
-                  cell(len(data[(emp, project)]['acts']), num=True),
-                  cell(hours_of(data[(emp, project)]['hours']), num=True)]
-                 for emp, project in sorted(data, key=lambda k: (
-                     (k[0].name or '').lower(), (k[1].name or '').lower()))
-                 if data[(emp, project)]['story'] or data[(emp, project)]['hours']])
+                 acts, hours, _("Total h")],
+                rows,
+                note=_("Sorted by name, then by user story hours (highest "
+                       "first). The yellow row is the total of the person "
+                       "across all projects; Total h = user story hours + "
+                       "activity hours."))
 
         tl_section = lead_section('tl', 'tl_activity', _("TL activity"), _("TL name"),
                                   _("TL activities"), _("TL hours"))
         pm_section = lead_section('pm', 'pm_activity', _("PM activity"), _("PM name"),
                                   _("PM activities"), _("PM hours"))
-        pm_section['note'] = _(
+        pm_section['note'] += ' ' + _(
             "TL and PM hours come from their own time entries on TL Activity / "
             "PM Activity tasks; user story figures are their entries on User "
             "Story tasks. Counts use distinct tasks per person and project.")
@@ -259,20 +299,24 @@ class FtPmsDailyReportInsights(models.AbstractModel):
         return counts
 
     @api.model
-    def _build_qa(self, report_date, company, limit):
-        cell, hours_of = self._cell, self._hours
-        tz = company._ft_daily_report_tz()
-        start = report_date - timedelta(days=DEV_WINDOW_DAYS - 1)
-        utc_from, utc_to = self._utc_bounds(start, report_date, tz)
+    def _qa_testers(self):
+        """{user id: name}: QA positions plus the Project Coordinators (they
+        also test, raise bugs and execute test cases)."""
         bucket = self._bucket_of()
-        # QA positions, plus the Project Coordinators: they also test, raise
-        # bugs and execute test cases. A coordinator has a row only where
-        # there is QA work of theirs in the period.
-        testers = self._employees().filtered(
+        return {e.user_id.id: e.name for e in self._employees().filtered(
             lambda e: bucket[e.id] == 'qa' or any(
                 w in self._job_name(e)
-                for w in ('coordinator', 'cordinator', 'co-ordinator')))
-        name_of = {e.user_id.id: e.name for e in testers}
+                for w in ('coordinator', 'cordinator', 'co-ordinator')))}
+
+    @api.model
+    def _qa_activity_sections(self, start, report_date, tz, project_ids=None):
+        """(QA activity by person, QA activity by person and project) for
+        the period, closed projects included. ``project_ids``: only these
+        projects (the Support e-mail passes its AMC projects)."""
+        cell, hours_of = self._cell, self._hours
+        utc_from, utc_to = self._utc_bounds(start, report_date, tz)
+        # A coordinator has a row only where there is QA work of theirs.
+        name_of = self._qa_testers()
         Project = self.env['project.project'].sudo().with_context(active_test=False)
         Task = self.env['project.task'].sudo().with_context(active_test=False)
 
@@ -299,12 +343,39 @@ class FtPmsDailyReportInsights(models.AbstractModel):
             rows[(task.ft_completed_by_id.id, task.project_id.id)]['stories'].add(task.id)
         # QA activities: Testing (QA Activity) tasks with time logged by the QA.
         for line in self.env['account.analytic.line'].sudo().search([
-                ('employee_id', 'in', testers.ids), ('project_id', '!=', False),
+                ('employee_id.user_id', 'in', list(name_of)), ('project_id', '!=', False),
                 ('date', '>=', start), ('date', '<=', report_date)]):
             if self._line_class(line, tz, developer=False) == 'qa':
                 data = rows[(line.employee_id.user_id.id, line.project_id.id)]
                 data['hours'] += line.unit_amount or 0.0
                 data['acts'].add(line.task_id.id)
+        if project_ids is not None:
+            keep = set(project_ids)
+            rows = {k: v for k, v in rows.items() if k[1] in keep}
+        # One line per person: the totals of all their projects.
+        person = defaultdict(lambda: {'projects': set(), 'stories': set(),
+                                      'acts': set(), 'hours': 0.0,
+                                      'counts': [0, 0, 0]})
+        for (uid, pid), v in rows.items():
+            p = person[uid]
+            p['projects'].add(pid)
+            p['stories'] |= v['stories']
+            p['acts'] |= v['acts']
+            p['hours'] += v['hours']
+            p['counts'] = [a + b for a, b in zip(p['counts'], v['counts'])]
+        person_section = self._section(
+            'qa_person', _("QA activity by person"),
+            [_("QA name"), _("Projects"), _("User stories"), _("QA activities"),
+             _("QA activity hours"), _("Test cases executed"), _("Bugs raised"),
+             _("Sign-offs")],
+            [[cell(name_of[uid]), cell(len(p['projects']), num=True),
+              cell(len(p['stories']), num=True), cell(len(p['acts']), num=True),
+              cell(hours_of(p['hours']), num=True)]
+             + [cell(v, num=True) for v in p['counts']]
+             for uid, p in sorted(person.items(), key=lambda kv: name_of[kv[0]].lower())],
+            note=_("Totals of each QA person across all projects (closed "
+                   "projects included); the table below breaks them down by "
+                   "project."))
         activity_section = self._section(
             'qa_activity', _("QA activity by person and project"),
             [_("QA name"), _("Project"), _("User stories"), _("QA activities"),
@@ -322,30 +393,53 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                    "and project. QA activities: Testing (QA Activity) tasks "
                    "with time logged by that person; QA activity hours sum "
                    "those time entries. Test cases are credited to Executed By "
-                   "on the Executed Date."))
+                   "on the Executed Date. Closed projects are included."))
+        return person_section, activity_section
 
+    @api.model
+    def _build_qa(self, report_date, company, limit):
+        cell = self._cell
+        tz = company._ft_daily_report_tz()
+        start = report_date - timedelta(days=DEV_WINDOW_DAYS - 1)
+        person_section, activity_section = self._qa_activity_sections(
+            start, report_date, tz)
+        name_of = self._qa_testers()
         months = self._months(report_date)
-        per_user = defaultdict(lambda: [[0, 0, 0] for _m in months])
+        per_user = defaultdict(lambda: [[0, 0] for _m in months])
         for index, (first, last, _label) in enumerate(months):
             for (uid, _pid), values in self._qa_counts(first, last, tz).items():
                 if uid in name_of:
-                    for i in range(3):
-                        per_user[uid][index][i] += values[i]
-        month_section = self._section(
-            'qa_months', _("Six-month QA performance"),
-            [_("QA name")] + [label for _f, _l, label in months],
-            [[cell(name_of[uid])]
-             + [cell("%s / %s / %s" % tuple(v), num=True) for v in per_user[uid]]
-             for uid in sorted(per_user, key=lambda u: name_of[u].lower())],
-            note=_("Each monthly cell shows test cases executed / bugs raised / "
-                   "sign-offs, summed across projects. A test case keeps only "
-                   "its latest execution, so a case re-run in a later month is "
-                   "counted in that later month only."))
+                    per_user[uid][index][0] += values[0]
+                    per_user[uid][index][1] += values[1]
+        ordered = sorted(per_user, key=lambda u: name_of[u].lower())
+        headers = [_("QA name")] + [label for _f, _l, label in months]
+
+        def month_section(key, title, i, note):
+            return self._section(
+                key, title, headers,
+                [[cell(name_of[uid])] + [cell(v[i], num=True) for v in per_user[uid]]
+                 for uid in ordered],
+                note=note,
+                total=[cell(_("Total"))] + [
+                    cell(sum(per_user[u][m][i] for u in ordered), num=True)
+                    for m in range(len(months))])
+
+        executed_section = month_section(
+            'qa_months_executed', _("Six-month QA performance | Test cases executed"), 0,
+            _("Test cases executed per month, summed across projects (closed "
+              "projects included). A test case keeps only its latest "
+              "execution, so a case re-run in a later month is counted in "
+              "that later month only."))
+        bugs_section = month_section(
+            'qa_months_bugs', _("Six-month QA performance | Bugs raised"), 1,
+            _("Bugs raised per month, summed across projects (closed projects "
+              "included)."))
         intro = _("Rolling %(days)s days from %(start)s through %(end)s, inclusive.",
                   days=DEV_WINDOW_DAYS, start=format_date(self.env, start),
                   end=format_date(self.env, report_date))
         return self._payload('qa', report_date, intro,
-                             [activity_section, month_section], limit)
+                             [person_section, activity_section,
+                              executed_section, bugs_section], limit)
 
     # ------------------------------------------------------------------
     # 5. Sales Insights (management + Sales job positions)
@@ -365,44 +459,68 @@ class FtPmsDailyReportInsights(models.AbstractModel):
             ('type', '=', 'opportunity'), ('probability', '<', 100),
             ('stage_id.is_won', '=', False), ('stage_id.name', 'not ilike', 'lost')])
         far = fields.Date.to_date('9999-12-31')
+        lead_url = lambda l: "%s/odoo/crm/%s" % (self._base_url(), l.id)  # noqa: E731
+        exec_name = lambda l: (l.user_id.name or '').lower()  # noqa: E731
         # Later pipeline stages first; inside a stage the earliest expected
-        # closing date first.
+        # closing date first (used for the totals of the intro too).
         open_leads = open_leads.sorted(key=lambda l: (
             -(l.stage_id.sequence or 0), l.stage_id.id,
             l.date_deadline or far, l.id))
-        pipeline = self._section(
+
+        def lead_table(key, title, leads, note, red_date=False):
+            """Sales executive A-Z, a yellow total row per executive and a
+            grand total of the amounts."""
+            rows = []
+            for user in sorted(set(leads.mapped('user_id')) | (
+                    {self.env['res.users']} if leads.filtered(lambda l: not l.user_id) else set()),
+                    key=lambda u: (not u, (u.name or '').lower())):
+                own = leads.filtered(lambda l: l.user_id == user)
+                for l in own:
+                    rows.append([
+                        cell(l.name, url=lead_url(l)), cell(l.user_id.name),
+                        cell(l.stage_id.name),
+                        cell(self._lakh(l.expected_revenue, company), num=True),
+                        cell(format_date(self.env, l.date_deadline) if l.date_deadline else None,
+                             red=red_date and l.date_deadline and l.date_deadline < report_date),
+                        cell(l.next_action)])
+                rows.append([cell(v, num=n, bg=TOTAL_YELLOW) for v, n in (
+                    (_("%s – Total", user.name or _("Unassigned")), False),
+                    (_("%s opportunity(ies)", len(own)), False), ('', False),
+                    (self._lakh(sum(own.mapped('expected_revenue')), company), True),
+                    ('', False), ('', False))])
+            return self._section(
+                key, title,
+                [_("Opportunity name"), _("Sales executive"), _("Status"),
+                 _("Amount"), _("Expected closing"), _("Next step")],
+                rows, note=note,
+                total=[cell(_("Total")), cell(_("%s opportunity(ies)", len(leads))),
+                       cell(''),
+                       cell(self._lakh(sum(leads.mapped('expected_revenue')), company),
+                            num=True),
+                       cell(''), cell('')])
+
+        pipeline = lead_table(
             'pipeline', _("Opportunity pipeline"),
-            [_("Opportunity name"), _("Sales executive"), _("Status"),
-             _("Amount"), _("Expected closing"), _("Next step")],
-            [[cell(l.name, url="%s/odoo/crm/%s" % (self._base_url(), l.id)),
-              cell(l.user_id.name), cell(l.stage_id.name),
-              cell(self._lakh(l.expected_revenue, company), num=True),
-              cell(format_date(self.env, l.date_deadline) if l.date_deadline else None),
-              cell(l.next_action)]
-             for l in open_leads],
-            note=_("Stage order takes priority. Within each stage, the earliest "
-                   "expected closing date appears first."))
+            open_leads.sorted(key=lambda l: (
+                exec_name(l), -(l.stage_id.sequence or 0), l.stage_id.id,
+                l.date_deadline or far, l.id)),
+            _("Sorted by sales executive, then stage (later stages first) and "
+              "the earliest expected closing date. The yellow row is the total "
+              "of the executive."))
 
         first_day = month_start(report_date)
         last_day = first_day + relativedelta(months=1, days=-1)
         month_name = format_date(self.env, report_date, date_format='MMMM y')
-        lead_url = lambda l: "%s/odoo/crm/%s" % (self._base_url(), l.id)  # noqa: E731
-        closing = self._section(
+        closing = lead_table(
             'closing_month', _("Expected to close in %s", month_name),
-            [_("Opportunity name"), _("Sales executive"), _("Status"),
-             _("Amount"), _("Expected closing"), _("Next step")],
-            [[cell(l.name, url=lead_url(l)), cell(l.user_id.name),
-              cell(l.stage_id.name),
-              cell(self._lakh(l.expected_revenue, company), num=True),
-              cell(format_date(self.env, l.date_deadline),
-                   red=l.date_deadline < report_date),
-              cell(l.next_action)]
-             for l in open_leads.filtered(
-                 lambda l: l.date_deadline and l.date_deadline <= last_day
-             ).sorted(key=lambda l: (l.date_deadline, l.id))],
-            note=_("Open opportunities whose expected closing date is on or "
-                   "before %s. A date in red is already overdue.",
-                   format_date(self.env, last_day)))
+            open_leads.filtered(
+                lambda l: l.date_deadline and l.date_deadline <= last_day
+            ).sorted(key=lambda l: (exec_name(l), l.date_deadline, l.id)),
+            _("Open opportunities whose expected closing date is on or before "
+              "%s, by sales executive. A date in red is already overdue. The "
+              "yellow row is the total of the executive.",
+              format_date(self.env, last_day)),
+            red_date=True)
 
         months = self._months(report_date)
         per_user = defaultdict(lambda: [[0, 0.0] for _m in months])
@@ -431,12 +549,12 @@ class FtPmsDailyReportInsights(models.AbstractModel):
             'closures', _("Closures by sales executive"),
             [_("Sales executive")] + [label for _f, _l, label in months],
             [[cell(user.name or _("Unassigned"))]
-             + [cell("%s / %.2f" % (count, value / LAKH), num=True)
+             + [cell("%s / %s" % (count, self._lakh(value, company)), num=True)
                 for count, value in values]
              for user, values in sorted(
                  per_user.items(), key=lambda kv: (kv[0].name or '').lower())],
             note=_("Each monthly cell shows Closed Won count / value in "
-                   "%(currency)s lakh. %(mtd)s = %(first)s – %(last)s; the "
+                   "%(currency)s. %(mtd)s = %(first)s – %(last)s; the "
                    "other columns are the five full months before it.",
                    currency=company.currency_id.symbol or '', mtd=months[0][2],
                    first=format_date(self.env, first_day),
@@ -479,15 +597,15 @@ class FtPmsDailyReportInsights(models.AbstractModel):
         trainees = trainees.filtered(lambda e: not any(
             w in self._job_name(e) or w in (e.job_title or '').lower()
             for w in SALES_WORDS))
-        first = month_start(report_date)
         # Delivery = Implementation and AMC projects; training = General
         # projects (for trainees only).
         work = {e.id: {'delivery': defaultdict(float), 'training': defaultdict(float)}
                 for e in trainees}
         managers = self.env['res.users']
         for employee, project, hours in self.env['account.analytic.line'].sudo()._read_group(
+                # project work from the very beginning, not the month only
                 [('employee_id', 'in', trainees.ids), ('project_id', '!=', False),
-                 ('date', '>=', first), ('date', '<=', report_date)],
+                 ('date', '<=', report_date)],
                 ['employee_id', 'project_id'], ['unit_amount:sum']):
             kind = ('delivery' if project.sudo().ft_project_type in ('implementation', 'amc')
                     else 'training')
@@ -503,12 +621,11 @@ class FtPmsDailyReportInsights(models.AbstractModel):
               cell(names(work[e.id]['training'])),
               cell(hours_of(sum(work[e.id]['training'].values())), num=True)]
              for e in trainees.sorted(lambda e: (e.name or '').lower())],
-            note=_("%(first)s – %(last)s · Taken from the time entries of each "
-                   "trainee. Projects are Implementation and AMC projects; "
-                   "General projects are shown as training projects. Hours are "
-                   "summed across the projects listed in each category.",
-                   first=format_date(self.env, first),
-                   last=format_date(self.env, report_date)))
+            note=_("All time entries of each trainee from the start, through "
+                   "%s. Projects are Implementation and AMC projects; General "
+                   "projects are shown as training projects. Hours are summed "
+                   "across the projects listed in each category.",
+                   format_date(self.env, report_date)))
 
         months = self._months(report_date)
         scores = defaultdict(lambda: [None] * len(months))
@@ -530,8 +647,8 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                    "the weekly reviews dated in that calendar month. C1 = 100 "
                    "points · C2 = 50 points · C3 = 20 points · C4 = 0 points · "
                    "— = no review recorded."))
-        intro = _("%s work hours are split between delivery projects and "
-                  "training projects.", report_date.strftime('%B'))
+        intro = _("Work hours since the start are split between delivery "
+                  "projects and training projects.")
         listed = trainees
         return self._payload('trainee', report_date, intro,
                              [work_section, score_section], limit,
@@ -544,7 +661,8 @@ class FtPmsDailyReportInsights(models.AbstractModel):
     def _build_marketing(self, report_date, company, limit):
         cell = self._cell
         tz = company._ft_daily_report_tz()
-        first = month_start(report_date)
+        # the last 30 days, today included (not the calendar month)
+        first = report_date - timedelta(days=DEV_WINDOW_DAYS - 1)
         utc_from, utc_to = self._utc_bounds(first, report_date, tz)
         Lead = self.env['crm.lead'].sudo().with_context(active_test=False)
         # Leads of the month: by their business "Created Date", else by the
@@ -565,7 +683,7 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                 slot = organic[lead.lead_source or False]
             slot[0] += 1
             slot[1] += lead.type == 'opportunity'
-        rate = lambda v: ('%.1f%%' % (v[1] / v[0] * 100.0)) if v[0] else None  # noqa: E731
+        rate = lambda v: ('%.0f%%' % (v[1] / v[0] * 100.0)) if v[0] else None  # noqa: E731
         symbol = company.currency_id.symbol or ''
         money = lambda amount: "%s%s" % (symbol, '{:,.0f}'.format(amount or 0.0))  # noqa: E731
 
@@ -604,8 +722,9 @@ class FtPmsDailyReportInsights(models.AbstractModel):
             [[cell(sources.get(source, _("Not set"))), cell(v[0], num=True),
               cell(v[1], num=True), cell(rate(v), num=True)]
              for source, v in sorted(organic.items(), key=lambda kv: -kv[1][0])],
-            note=_("Conversion is the share of leads created this month that "
-                   "became an opportunity by %s.", format_date(self.env, report_date)),
+            note=_("Conversion is the share of leads created in the last %(days)s "
+                   "days that became an opportunity by %(day)s.",
+                   days=DEV_WINDOW_DAYS, day=format_date(self.env, report_date)),
             total=[cell(_("Organic total")), cell(organic_total[0], num=True),
                    cell(organic_total[1], num=True), cell(rate(organic_total), num=True)])
         intro = _(
@@ -674,20 +793,11 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                 employees[employee.user_id.id] = employee
                 role_of[employee.user_id.id] = role
         # plan[(user id, project id)][week] = planned hours per working day:
-        # the task estimate split equally between its assignees and spread
-        # over the five working days of its week (planner rule).
-        days_cache = {}
-
-        def work_days(uid):
-            # Scheduled working days per week of the person: the week days of
-            # their working schedule (five when none is set).
-            if uid not in days_cache:
-                employee = employees.get(uid)
-                calendar = employee.resource_calendar_id if employee else False
-                days = len(set(calendar.attendance_ids.mapped('dayofweek'))) if calendar else 0
-                days_cache[uid] = days or WORKING_DAYS
-            return days_cache[uid]
-
+        # the task estimate split equally between its assignees, divided by
+        # the Working Days of its week (Weeks menu; 5 when not set).
+        week_days = {w.start_date: w.working_days or WORKING_DAYS
+                     for w in self.env['qa_testapp.sprint'].sudo().search(
+                         [('start_date', 'in', weeks)])}
         plan = defaultdict(lambda: [0.0] * PLAN_WEEKS)
         activities = defaultdict(set)   # (user id, project id) -> task ids
         for task in tasks:
@@ -697,7 +807,7 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                 continue
             for user in task.user_ids:
                 share = ((task.estimated or 0.0) / len(task.user_ids)
-                         / work_days(user.id))
+                         / week_days.get(monday, WORKING_DAYS))
                 if (role_of.get(user.id) == 'dev_lead'
                         and task.task_type == 'user_story'):
                     role_of[user.id] = 'dev'
@@ -707,8 +817,8 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                     activities[key].add(task.id)
         Project = self.env['project.project'].sudo().with_context(active_test=False)
         name = lambda uid: employees[uid].name or ''  # noqa: E731
-        headers = ["W%s %s" % (i + 1, week.strftime('%d %b'))
-                   for i, week in enumerate(weeks)]
+        pm = lambda pid: (Project.browse(pid).user_id.name or '')  # noqa: E731
+        headers = [week_label(week) for week in weeks]
 
         per_user = defaultdict(lambda: [0.0] * PLAN_WEEKS)
         per_user_tasks = defaultdict(set)
@@ -734,51 +844,58 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                  for uid in sorted(per_user, key=lambda u: name(u).lower())
                  if role_of[uid] == role])
 
-        def detail_section(role, key, title, who):
+        def detail_section(role, key, title, who, project_type=None):
+            """Person A-Z, then PM A-Z, then project."""
+            keys = [k for k in plan if role_of[k[0]] == role and (
+                not project_type
+                or Project.browse(k[1]).ft_project_type == project_type)]
             return self._section(
                 key, title,
                 [who, _("Project"), _("PM"), _("Activity count")] + headers,
-                [[cell(name(uid)), cell(Project.browse(pid).name),
-                  cell(Project.browse(pid).user_id.name),
+                [[cell(name(uid)), cell(Project.browse(pid).name), cell(pm(pid)),
                   cell(len(activities[(uid, pid)]), num=True)]
                  + [self._plan_cell(v) for v in plan[(uid, pid)]]
-                 for uid, pid in sorted(plan, key=lambda k: (
-                     name(k[0]).lower(), (Project.browse(k[1]).name or '').lower()))
-                 if role_of[uid] == role])
+                 for uid, pid in sorted(keys, key=lambda k: (
+                     name(k[0]).lower(), not pm(k[1]), pm(k[1]).lower(),
+                     (Project.browse(k[1]).name or '').lower()))])
 
         project_section = self._section(
             'plan_projects', _("Project average across developers and QA"),
             [_("Project"), _("PM")] + headers,
-            [[cell(Project.browse(pid).name), cell(Project.browse(pid).user_id.name)]
+            [[cell(Project.browse(pid).name), cell(pm(pid))]
              + [self._plan_cell(total / len(people) if people else 0.0)
                 for total, people in per_project[pid]]
-             for pid in sorted(per_project,
-                               key=lambda p: (Project.browse(p).name or '').lower())],
-            note=_("Weekly cells show planned hours divided by each person's "
-                   "scheduled working days (their working schedule; five "
-                   "when none is set). Only open tasks are counted. Project averages are per person assigned to the "
-                   "project that week. Developer plans use assigned User "
-                   "Stories; QA plans use Testing (QA Activity) tasks. Activity "
-                   "count = tasks planned in the twelve weeks."))
-        intro = _(
-            "Twelve-week staffing outlook · W1 begins %(first)s. W12 begins "
-            "%(last)s.", first=format_date(self.env, weeks[0]),
-            last=format_date(self.env, weeks[-1]))
+             for pid in sorted(per_project, key=lambda p: (
+                 not pm(p), pm(p).lower(), (Project.browse(p).name or '').lower()))],
+            note=_("Cells show the average planned hours per working day: the "
+                   "planned hours of the week divided by the Working Days of "
+                   "that week (Weeks menu, 5 by default). Only open tasks are "
+                   "counted. Project averages are per person assigned to the "
+                   "project that week, sorted by PM. Developer plans use "
+                   "assigned User Stories; QA plans use Testing (QA Activity) "
+                   "tasks. Activity count = tasks planned in the twelve weeks."))
+        intro = _("Twelve-week staffing outlook.")
         payload = self._payload('resource_plan', report_date, intro, [
             people_section('dev', 'plan_dev', _("Developer resource analysis | User Story plans"),
                            _("Developer")),
             people_section('qa', 'plan_qa', _("QA resource analysis | QA Activity plans"),
                            _("QA")),
             project_section,
-            detail_section('dev', 'plan_dev_detail',
-                           _("Developer assignment detail | User Story plans"),
-                           _("Developer")),
+            detail_section('dev', 'plan_dev_detail_impl',
+                           _("Developer assignment detail | User Story plans | "
+                             "Implementation projects"),
+                           _("Developer"), 'implementation'),
+            detail_section('dev', 'plan_dev_detail_amc',
+                           _("Developer assignment detail | User Story plans | "
+                             "AMC projects"),
+                           _("Developer"), 'amc'),
             detail_section('qa', 'plan_qa_detail',
                            _("QA assignment detail | QA Activity plans"), _("QA")),
         ], limit)
         payload['legend'] = [
             (_("Grey   0 to <1 h"), PLAN_GREY), (_("Yellow   1 to <6 h"), PLAN_YELLOW),
             (_("Green   6 to 9 h"), PLAN_GREEN), (_("Red   Over 9 h"), PLAN_RED)]
+        payload['legend_top'] = True   # colour code above the tables
         return payload
 
     # ------------------------------------------------------------------
@@ -787,59 +904,76 @@ class FtPmsDailyReportInsights(models.AbstractModel):
     @api.model
     def _build_timesheet(self, report_date, company, limit):
         cell, hours_of = self._cell, self._hours
-        days = [report_date - timedelta(days=i) for i in range(TIMESHEET_DAYS)]
+        # the last TIMESHEET_DAYS working days (Monday to Friday)
+        days, day = [], report_date
+        while len(days) < TIMESHEET_DAYS:
+            if day.weekday() < 5:
+                days.append(day)
+            day -= timedelta(days=1)
         index_of = {day: i for i, day in enumerate(days)}
         bucket = self._bucket_of()
         # Every employee with a PMS job position is listed, hours or not.
         employees = self._employees().filtered(lambda e: bucket[e.id])
-        logged = {e: [0.0] * len(days) for e in employees}
+        submitted = {e: [0.0] * len(days) for e in employees}
         approved = {e: [0.0] * len(days) for e in employees}
-        managers = defaultdict(set)
+        by_pm = defaultdict(lambda: [0.0] * len(days))   # (employee, approver)
         for line in self.env['account.analytic.line'].sudo().search([
                 ('project_id', '!=', False), ('employee_id', '!=', False),
                 ('date', '>=', days[-1]), ('date', '<=', report_date)]):
             employee = line.employee_id
-            if employee not in logged:
-                logged[employee] = [0.0] * len(days)
+            if line.date not in index_of:   # Saturday / Sunday entry
+                continue
+            if employee not in submitted:
+                submitted[employee] = [0.0] * len(days)
                 approved[employee] = [0.0] * len(days)
             hours = line.unit_amount or 0.0
-            logged[employee][index_of[line.date]] += hours
+            i = index_of[line.date]
+            submitted[employee][i] += hours
             if line.ft_approval_state == 'approved':
-                approved[employee][index_of[line.date]] += hours
-            if line.project_id.sudo().user_id:
-                managers[employee].add(line.project_id.sudo().user_id.name)
+                approved[employee][i] += hours
+                by_pm[(employee, line.ft_approved_by_id)][i] += hours
 
-        def pm_name(employee):
-            # PMs of the projects worked on in the period; else the manager.
-            return ', '.join(sorted(managers[employee])) or employee.parent_id.name
-
-        ordered = sorted(logged, key=lambda e: (e.name or '').lower())
-        headers = ([_("Employee Name"), _("PM Name")]
-                   + [day.strftime('%d %b') for day in days])
+        # every decimal kept (2 places), not rounded to one
+        hours_of = lambda h: '%.2f' % (h or 0.0)  # noqa: E731
+        ordered = sorted(submitted, key=lambda e: (e.name or '').lower())
+        day_headers = [day.strftime('%d') for day in days]
 
         def table(key, title, data, note):
             return self._section(
-                key, title, headers,
-                [[cell(e.name), cell(pm_name(e))]
-                 + [cell(hours_of(h), num=True) for h in data[e]] for e in ordered],
+                key, title, [_("Employee Name")] + day_headers,
+                [[cell(e.name)] + [cell(hours_of(h), num=True) for h in data[e]]
+                 for e in ordered],
                 note=note,
-                total=([cell(_("Total hours")), cell('')]
-                       + [cell(hours_of(sum(data[e][i] for e in ordered)), num=True)
-                          for i in range(len(days))]))
+                total=[cell(_("Total hours"))]
+                + [cell(hours_of(sum(data[e][i] for e in ordered)), num=True)
+                   for i in range(len(days))])
+
+        pm_keys = sorted(by_pm, key=lambda k: (
+            (k[0].name or '').lower(), not k[1], (k[1].name or '').lower()))
+        pm_section = self._section(
+            'ts_approved_pm', _("Approved by PM"),
+            [_("Employee Name"), _("PM Name")] + day_headers,
+            [[cell(e.name), cell(u.name)] + [cell(hours_of(h), num=True) for h in by_pm[(e, u)]]
+             for e, u in pm_keys],
+            note=_("Approved hours of each employee split by the PM who "
+                   "approved them (Reviewed By): one line per employee and PM."),
+            total=[cell(_("Total hours")), cell('')]
+            + [cell(hours_of(sum(by_pm[k][i] for k in pm_keys)), num=True)
+               for i in range(len(days))])
 
         intro = _(
-            "Timesheet hours per employee from %(first)s through %(last)s, "
-            "latest date first.", first=format_date(self.env, days[-1]),
-            last=format_date(self.env, report_date))
+            "Timesheet hours per employee for the last %(count)s working days "
+            "(Monday to Friday), %(first)s through %(last)s, latest date "
+            "first.", count=len(days), first=format_date(self.env, days[-1]),
+            last=format_date(self.env, days[0]))
         return self._payload('timesheet', report_date, intro, [
-            table('ts_logged', _("Logged timesheet hours"), logged,
-                  _("Total hours logged by each employee on each date, whatever "
-                    "the approval status. PM Name: Project Manager(s) of the "
-                    "projects worked on in the period, else the employee's "
-                    "manager.")),
-            table('ts_approved', _("Approved timesheet hours"), approved,
+            table('ts_submitted', _("Submitted hours"), submitted,
+                  _("Total hours submitted by each employee on each date, "
+                    "whatever the approval status.")),
+            table('ts_approved', _("Approved hours"), approved,
                   _("Only the hours of time entries whose Approval Status is "
                     "Approved.")),
+            pm_section,
         ], limit, cc_users=self._internal(
             self.env['hr.employee'].sudo().search(
                 [('user_id', '!=', False)]).user_id))

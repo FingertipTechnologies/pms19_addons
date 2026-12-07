@@ -25,7 +25,19 @@
     #   TL / PM activity tables; QA activity by person and project; resource
     #   plan split into developers (User Stories) and QA (QA Activities);
     #   every AMC project listed in the support utilisation.
-    'version': '19.0.4.3.0',
+    # 19.0.4.4.0 implementation ordered by PM then overdue days, project hours
+    #   and developers by Bug fix %; ticket age for AMC tickets; full sales
+    #   amounts (no lakh); timesheet shows the last 15 working days.
+    # 19.0.4.5.0 rounded, tighter tables; whole percentages; 30-day window;
+    #   per-person yellow totals in the Development tables.
+    # 19.0.4.6.0 QA activity by person + six-month tables split (test cases /
+    #   bugs); closed projects in Development, QA and Support; Support
+    #   overview table, ticket overdue days and AMC QA tables; sales tables by
+    #   executive with totals; marketing last 30 days; trainee work since the
+    #   start; resource plan per week Working Days, W labels, AMC /
+    #   Implementation split; timesheet split into submitted / approved /
+    #   approved by PM with two decimals.
+    'version': '19.0.4.6.0',
     'summary': 'Daily insight e-mails: Implementation, Support, Development, '
                'QA, Sales, Trainee, Marketing and Resource Plan',
     'category': 'Project',

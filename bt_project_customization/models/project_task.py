@@ -375,9 +375,16 @@ class ProjectTask(models.Model):
     # the project of a task that already carries a source no longer re-defaults
     # it, and that is what the stamped-once rule above says should happen
     # anyway.
-    @api.depends('project_id')
+    @api.depends('project_id', 'task_type')
     def _compute_task_source(self):
         for task in self:
+            # Calls and PM / TL activities: no automatic source. A new task
+            # is left empty (also when the type is switched away from User
+            # Story before saving); a saved task keeps what it has.
+            if task.task_type and task.task_type != 'user_story':
+                is_new = not task.id and not task._origin.id  # NewId is falsy
+                task.task_source = False if is_new else task.task_source
+                continue
             if task.task_source:
                 continue
             task.task_source = (
@@ -460,7 +467,8 @@ class ProjectTask(models.Model):
             lambda task: task.task_type != 'internal_call'
         )._check_planned_creation_permission()
         tasks._check_task_source_rules()
-        # Create-only, unlike the rules above it. See the method's docstring.
+        # Explicit checks also cover fields omitted from creation values.
+        tasks._check_task_project_required()
         tasks._check_task_source_required()
         # Run the required-field checks explicitly. @api.constrains alone is not
         # enough on create: Odoo validates only the fields PRESENT in the values,
@@ -1371,33 +1379,14 @@ class ProjectTask(models.Model):
                     and task.project_id.ft_project_type != 'implementation'):
                 continue
 
-            if task.task_source == 'planned':
-                project = task.project_id
-                # Read under a forced lang='en_US', for the same reason
-                # _ft_source_boundaries does: the stage name is a translated
-                # jsonb column, so `stage_id.name` answers in the reader's
-                # language. Matched against DISCOVERY_STAGE_NAMES rather than a
-                # literal 'discovery' — ft_project_lifecycle renames the stage
-                # to DISC, and with a literal every Planned task would be
-                # refused the moment that module was installed, since `status`
-                # is empty on every project and could not cover for it.
-                project_stage = (
-                    (project.stage_id.with_context(lang='en_US').name or '')
-                    .strip().lower()
-                    if project and project.stage_id else ''
-                )
-                # ``status`` is the legacy selection; stage_id is the active
-                # project pipeline used by this database. Honour either so the
-                # rule also works during migration from the old field.
-                is_discovery = bool(project) and (
-                    project_stage in DISCOVERY_STAGE_NAMES
-                    or project.status == 'discovery'
-                )
-                if not is_discovery:
-                    raise ValidationError(_(
-                        "A task with Task Source set to Planned can be created "
-                        "only while its project is in the Discovery stage."
-                    ))
+            if (task.project_id.ft_project_type == 'implementation'
+                    and task.task_source == 'planned'
+                    and (task.project_id.stage_id.with_context(lang='en_US').name
+                         or '').strip().lower() not in DISCOVERY_STAGE_NAMES):
+                raise ValidationError(_(
+                    "Planned Task Source is allowed only when the Implementation "
+                    "project is in Discovery."
+                ))
 
             if task.task_source in TICKET_REQUIRED_SOURCES:
                 # The label rather than the stored key, so the message reads
@@ -1431,45 +1420,21 @@ class ProjectTask(models.Model):
                         "%s characters."
                     ) % UNPLANNED_REASON_MIN_LEN)
 
-    def _check_task_source_required(self):
-        """Task Source must be chosen on a NEW User Story.
-
-        Called from create() only, and deliberately not from write() or an
-        @api.constrains. The rule is about tasks being raised from here on: it
-        makes whoever opens a task say where the work came from, which is what
-        the Change Request and Unplanned figures are argued from.
-
-        Holding an EXISTING task to it does nothing for those figures and costs
-        real work. The backlog predates the field, so most of it has no source
-        at all, and the check fires on any write that touches task_source,
-        task_type or project_id — which meant an old task could not be
-        classified, reassigned or moved on until somebody first satisfied a
-        rule that did not exist when it was created.
-
-        The conditional rules in _check_task_source_rules still apply on every
-        write: those are about a source somebody has actually CHOSEN — a Change
-        Request still needs its customer ticket, an Unplanned task still needs
-        its reason — and are satisfiable at any point in a task's life.
-
-        EVERY project type, unlike those conditional rules. They are confined
-        to Implementation because they read the delivery timeline — a Change
-        Request means the client signed a delivery off and has now asked for
-        something else, which AMC and General have no equivalent of. Being
-        asked to say where the work came from has no such dependency: the field
-        is on the form for all three types, and a person can always answer it.
-
-        It is also where the gap was. _ft_task_source stamps a source
-        automatically for Implementation and General but returns False for AMC,
-        so an AMC task was the one case that arrived empty — and the
-        Implementation-only guard inherited from _check_task_source_rules meant
-        it was also the one case nobody was asked about.
-        """
-        if self.env.su:
-            return
+    @api.constrains('project_id')
+    def _check_task_project_required(self):
         for task in self:
-            if task.task_type == 'user_story' and not task.task_source:
+            if not task.project_id:
                 raise ValidationError(_(
-                    "Task Source is required for User Story tasks."
+                    "Select a Project before saving the task. Private tasks are not allowed."
+                ))
+
+    @api.constrains('task_type', 'task_source')
+    def _check_task_source_required(self):
+        """Require a source for User Story and Testing, including imports."""
+        for task in self:
+            if task.task_type in ('user_story', 'testing') and not task.task_source:
+                raise ValidationError(_(
+                    "Task Source is required for User Story and Testing tasks."
                 ))
 
     def _check_planned_creation_permission(self):

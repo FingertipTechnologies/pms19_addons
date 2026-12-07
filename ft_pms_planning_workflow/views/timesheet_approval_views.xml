@@ -143,11 +143,47 @@
         </field>
     </record>
 
+    <record id="view_ft_timesheet_approval_kanban" model="ir.ui.view">
+        <field name="name">account.analytic.line.kanban.ft.approval</field>
+        <field name="model">account.analytic.line</field>
+        <field name="arch" type="xml">
+            <kanban create="false" edit="false" delete="false"
+                    quick_create="false" records_draggable="false"
+                    group_create="false" group_edit="false" group_delete="false"
+                    default_group_by="ft_approval_state">
+                <templates>
+                    <t t-name="card">
+                        <div class="fw-bold"><field name="employee_id"/></div>
+                        <div><field name="project_id"/></div>
+                        <div><field name="task_id"/></div>
+                        <div class="text-muted"><field name="name"/></div>
+                        <div><field name="date"/> · <field name="unit_amount" widget="float_time"/> hours</div>
+                        <div><field name="ft_approval_state" widget="badge"/></div>
+                        <div><field name="ft_approved_by_id"/></div>
+                    </t>
+                </templates>
+            </kanban>
+        </field>
+    </record>
+
+    <record id="view_ft_timesheet_approval_pivot" model="ir.ui.view">
+        <field name="name">account.analytic.line.pivot.ft.approval</field>
+        <field name="model">account.analytic.line</field>
+        <field name="arch" type="xml">
+            <pivot string="Timesheet Approval Report">
+                <field name="employee_id" type="row"/>
+                <field name="project_id" type="row"/>
+                <field name="ft_approval_state" type="col"/>
+                <field name="unit_amount" type="measure" string="Hours" widget="float_time"/>
+            </pivot>
+        </field>
+    </record>
+
     <record id="action_ft_timesheet_approval" model="ir.actions.act_window">
         <field name="name">Timesheet Approvals</field>
         <field name="res_model">account.analytic.line</field>
         <field name="path">timesheet-approvals</field>
-        <field name="view_mode">list,form</field>
+        <field name="view_mode">list,kanban,pivot,form</field>
         <field name="view_id" ref="view_ft_timesheet_approval_list"/>
         <field name="search_view_id" ref="hr_timesheet.hr_timesheet_line_search"/>
         <field name="domain">[('project_id', '!=', False)]</field>
@@ -180,6 +216,20 @@
         <field name="sequence" eval="2"/>
         <field name="view_mode">form</field>
         <field name="view_id" ref="hr_timesheet.timesheet_view_form_user"/>
+        <field name="act_window_id" ref="action_ft_timesheet_approval"/>
+    </record>
+
+    <record id="action_ft_timesheet_approval_view_kanban" model="ir.actions.act_window.view">
+        <field name="sequence" eval="3"/>
+        <field name="view_mode">kanban</field>
+        <field name="view_id" ref="view_ft_timesheet_approval_kanban"/>
+        <field name="act_window_id" ref="action_ft_timesheet_approval"/>
+    </record>
+
+    <record id="action_ft_timesheet_approval_view_pivot" model="ir.actions.act_window.view">
+        <field name="sequence" eval="4"/>
+        <field name="view_mode">pivot</field>
+        <field name="view_id" ref="view_ft_timesheet_approval_pivot"/>
         <field name="act_window_id" ref="action_ft_timesheet_approval"/>
     </record>
 

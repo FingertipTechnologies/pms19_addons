@@ -12,15 +12,15 @@ class AccountAnalyticLineEntryCapture(models.Model):
     _inherit = 'account.analytic.line'
 
     ft_entry_task_type = fields.Selection(
-        selection='_ft_entry_task_type_selection', string='Task Type (at entry)',
+        selection='_ft_entry_task_type_selection', string='Task Type',
         readonly=True, copy=False, index=True)
     ft_entry_stage_id = fields.Many2one(
-        'project.task.type', string='Task Status (at entry)', readonly=True,
+        'project.task.type', string='Task Status', readonly=True,
         copy=False, ondelete='set null')
     # The name is kept as text too: a renamed or deleted stage must not
     # change what was recorded.
     ft_entry_stage_name = fields.Char(
-        string='Task Status Name (at entry)', readonly=True, copy=False)
+        string='Task Status Name', readonly=True, copy=False)
 
     @api.model
     def _ft_entry_task_type_selection(self):

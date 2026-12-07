@@ -4,6 +4,10 @@
         <field name="model">project.task</field>
         <field name="inherit_id" ref="project.view_task_form2"/>
         <field name="arch" type="xml">
+            <xpath expr="//field[@name='project_id']" position="attributes">
+                <attribute name="required">True</attribute>
+                <attribute name="placeholder">Select a project…</attribute>
+            </xpath>
             <!-- No "Reopen for Rework" button any more: a completed task is
                  reopened by moving it to the Reopen status (testers, PM,
                  coordinator). -->
@@ -71,23 +75,9 @@
             <!-- Keep the long Text field in the wider left-hand details group;
                  the nested custom group on the right compresses Text widgets. -->
             <xpath expr="//field[@name='user_ids']" position="after">
-                <!-- Required on a NEW task only (`not id`), matching
-                     _check_task_source_required, which create() calls and
-                     write() does not. The backlog predates this field, so most
-                     of it has no source; demanding one before an old task
-                     could be edited at all blocked reclassifying, reassigning
-                     or completing it over a rule that did not exist when it
-                     was raised.
-
-                     Every project type. The CONDITIONAL rules below (a
-                     ticket for a Change Request, a reason for Unplanned) stay
-                     Implementation's, because they read a delivery timeline
-                     AMC and General do not have — but being asked to say where
-                     the work came from does not depend on that, and AMC is
-                     precisely the type _ft_task_source cannot fill in
-                     automatically. -->
+                <!-- Source is required for User Story and Testing. -->
                 <field name="task_source"
-                       required="not id and task_type == 'user_story'"/>
+                       required="task_type in ('user_story', 'testing')"/>
                 <field name="unplanned_reason"
                        invisible="task_source != 'unplanned'"
                        required="task_source == 'unplanned' and ft_project_type == 'implementation'"
@@ -115,6 +105,7 @@
             <xpath expr="//field[@name='project_id']" position="attributes">
                 <attribute name="invisible">False</attribute>
                 <attribute name="readonly">False</attribute>
+                <attribute name="required">True</attribute>
                 <attribute name="placeholder">Select a project…</attribute>
             </xpath>
             <field name="user_ids" position="before">
@@ -128,9 +119,8 @@
                        placeholder="Select a module…"
                        domain="[('id', 'in', ft_allowed_module_ids)]"/>
                 <field name="ft_project_type" invisible="1"/>
-                <!-- Required for User Stories (server rule); the other types
-                     are free to leave it empty. -->
-                <field name="task_source" required="task_type == 'user_story'"
+                <!-- Required for User Story and Testing. -->
+                <field name="task_source" required="task_type in ('user_story', 'testing')"
                        placeholder="Where does this work come from?"/>
                 <field name="source_ticket_id"
                         groups="ft_helpdesk_core.group_ft_helpdesk_agent,ft_helpdesk_core.group_ft_helpdesk_admin"

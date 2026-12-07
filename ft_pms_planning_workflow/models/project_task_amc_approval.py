@@ -57,12 +57,11 @@ class ProjectTask(models.Model):
     pwf_amc_approved_on = fields.Datetime(
         string='Approved / Rejected On', readonly=True, copy=False)
     pwf_amc_rejection_reason = fields.Text(string='Rejection Reason', copy=False)
-    # Informational only (and searchable): approval does NOT depend on it.
+    # Approval and rejection require a completed task.
     pwf_amc_is_completed = fields.Boolean(
         string='Completed (Final Stage)', compute='_compute_pwf_amc_is_completed',
         search='_search_pwf_amc_is_completed',
-        help="The task is in a final (completed) stage. Informational only: "
-             "tasks can be approved in any stage.")
+        help="The task is in a final (completed) stage, eligible for approval.")
     pwf_amc_can_approve = fields.Boolean(
         string='Can Approve', compute='_compute_pwf_amc_can_approve',
         help="The current user may approve / reject this task: it belongs "
@@ -97,7 +96,7 @@ class ProjectTask(models.Model):
             return [('stage_id', 'in', final_ids)]
         return ['|', ('stage_id', '=', False), ('stage_id', 'not in', final_ids)]
 
-    @api.depends('stage_id', 'project_id', 'project_id.user_id', 'project_id.ft_project_type')
+    @api.depends('pwf_amc_is_completed', 'project_id', 'project_id.user_id', 'project_id.ft_project_type')
     @api.depends_context('uid')
     def _compute_pwf_amc_can_approve(self):
         global_approver = self._pwf_amc_is_global_approver() if self else False
@@ -106,6 +105,8 @@ class ProjectTask(models.Model):
             task.pwf_amc_can_approve = bool(
                 project
                 and project.ft_project_type == 'amc'
+                and bool(task._origin.id)
+                and task.pwf_amc_is_completed
                 and (global_approver or project.user_id == self.env.user)
             )
 
@@ -134,9 +135,7 @@ class ProjectTask(models.Model):
         projects can be approved: a selection containing any Implementation /
         General task is refused as a whole.
 
-        The task's stage is deliberately NOT checked: an approver may approve
-        or reject a task in any stage (Working, Testing, Completed, ...), and
-        approving never changes the stage.
+        Approval/rejection requires a completed stage; reset remains available.
         """
         if self.env.su or not self:
             return
@@ -161,6 +160,12 @@ class ProjectTask(models.Model):
                 message += "\n\n" + _(
                     "Tasks not on an AMC project:\n%s", _pwf_amc_task_lines(non_amc))
             raise UserError(message)
+        final_ids = set(self._ft_final_stage_ids())
+        incomplete = tasks.filtered(lambda t: (
+            (vals.get('pwf_amc_approval', t.pwf_amc_approval) in ('approved', 'rejected'))
+            and (stage_id if stage_id is not None else t.stage_id.id) not in final_ids))
+        if incomplete:
+            raise UserError(_("Complete the AMC task before approving or rejecting it."))
         if not self._pwf_amc_is_global_approver():
             if any(t.project_id.user_id != self.env.user for t in tasks):
                 raise AccessError(_(

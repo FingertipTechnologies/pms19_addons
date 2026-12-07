@@ -34,10 +34,12 @@ patch(ListController.prototype, {
     ftListHeaderSelectionContext(ctx, selection, fields) {
         // Buttons are evaluated even with nothing selected: default to
         // "no AMC task selected" so the names always exist.
+        ctx.pwf_amc_is_completed = false;
         ctx.ft_project_type = false;
         ctx.pwf_amc_approval = false;
         if (selection.length) {
             const amc = selection.filter((r) => r.data.ft_project_type === "amc");
+            ctx.pwf_amc_is_completed = amc.length > 0 && amc.every((r) => r.data.pwf_amc_is_completed);
             const states = amc.map((r) => r.data.pwf_amc_approval || false);
             ctx.ft_project_type = amc.length ? "amc" : false;
             if (states.every((s) => s === "approved")) {

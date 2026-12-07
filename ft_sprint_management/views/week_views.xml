@@ -118,6 +118,7 @@
                             <!-- Always the Sunday of the start week, so it is
                                  shown rather than edited. -->
                             <field name="end_date" readonly="1"/>
+                            <field name="working_days"/>
                         </group>
                     </group>
                     <group>

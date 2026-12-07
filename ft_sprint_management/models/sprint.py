@@ -59,6 +59,13 @@ class ProjectWeek(models.Model):
         help='Sunday that closes the week. Always Start Date + 6 days.',
     )
 
+    working_days = fields.Integer(
+        string='Working Days', default=5, required=True,
+        help='Working days of this week (5 by default). HR lowers it for a '
+             'holiday week; the Resource Plan Analysis e-mail divides the '
+             'planned User Story hours of the week by this number.',
+    )
+
     is_current_week = fields.Boolean(
         string='Current Week', compute='_compute_is_current_week',
         help='True for the week today falls in. The Weeks list opens on it.',
@@ -259,6 +266,12 @@ class ProjectWeek(models.Model):
     def _compute_end_date(self):
         for week in self:
             week.end_date = sunday_of(week.start_date) if week.start_date else False
+
+    @api.constrains('working_days')
+    def _check_working_days(self):
+        for week in self:
+            if not 1 <= week.working_days <= 7:
+                raise ValidationError(_("Working Days must be between 1 and 7."))
 
     @api.depends('start_date', 'end_date', 'board_project_id')
     def _compute_week_summary(self):

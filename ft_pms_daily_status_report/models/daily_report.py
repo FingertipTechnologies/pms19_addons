@@ -1,7 +1,7 @@
 import io
 import logging
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import pytz
 from dateutil.relativedelta import relativedelta
@@ -31,6 +31,7 @@ MANDATORY_CC = ('shebin@fingertipplus.com',)
 CONFIG_MODEL = 'ft.pms.daily.report.config'
 BUG_FIX_RED_PCT = 10      # Bug fix % above this is highlighted
 UTILISATION_MONTHS = 6    # current month to date + the five before it
+QA_WINDOW_DAYS = 30       # QA activity tables of the Support e-mail
 
 
 def month_start(day):
@@ -90,6 +91,14 @@ class FtPmsDailyReport(models.AbstractModel):
         Project = self.env['project.project'].sudo().with_context(active_test=False)
         projects = Project.browse([p['project_id'] for p in matrix['projects']])
         projects.fetch(['name', 'user_id', 'technical_lead_id', 'stage_id'])
+        # only Implementation projects that are not in the CLOSED stage
+        closed = {stage.id: stage._ft_stage_key() == 'closed'
+                  for stage in projects.stage_id}
+        keep = set(projects.filtered(
+            lambda p: p.ft_project_type == 'implementation'
+            and not closed.get(p.stage_id.id)).ids)
+        matrix['projects'] = [p for p in matrix['projects']
+                              if p['project_id'] in keep]
         # Red = CURRENTLY overdue only: a stage the project has not reached
         # yet whose planned date (extensions included) has passed. A stage
         # that was late in the past, or whose date has since been moved to a
@@ -185,8 +194,8 @@ class FtPmsDailyReport(models.AbstractModel):
 
     @api.model
     def _hours(self, value):
-        """12.50 -> '12.5', 12.00 -> '12'."""
-        text = ('%.2f' % (value or 0.0)).rstrip('0').rstrip('.')
+        """12.46 -> '12.5', 12.00 -> '12' (one decimal at most)."""
+        text = ('%.1f' % (value or 0.0)).rstrip('0').rstrip('.')
         return text or '0'
 
     @api.model
@@ -216,6 +225,9 @@ class FtPmsDailyReport(models.AbstractModel):
             'counts': counts or {},
             'cc_users': cc_users or self.env['res.users'],
             'legend': [],  # [(label, colour)] shown under the tables
+            'legend_top': False,  # True: the legend is shown above the tables
+            # rounded table corners everywhere except the Timesheet grid
+            'rounded': report_type != 'timesheet',
         }
 
     @api.model
@@ -304,6 +316,8 @@ class FtPmsDailyReport(models.AbstractModel):
             due = (pytz.utc.localize(ticket.due_date).astimezone(tz).date()
                    if ticket.due_date else None)
             overdue = (today - due).days if due and due < today else 0
+            created = (pytz.utc.localize(ticket.create_date).astimezone(tz).date()
+                       if ticket.create_date else today)
             rows[ticket.project_id.id].append({
                 'no': ticket.ticket_no or str(ticket.id),
                 'project': ticket.project_id.name,
@@ -312,6 +326,7 @@ class FtPmsDailyReport(models.AbstractModel):
                 'state': states.get(ticket.state, ticket.state or ''),
                 'due': format_date(self.env, due) if due else '',
                 'overdue': overdue,
+                'age': max((today - created).days, 0),
             })
         return rows
 
@@ -325,8 +340,14 @@ class FtPmsDailyReport(models.AbstractModel):
         hours = self._collect_project_hours(projects, tz)
         tickets = self._collect_open_tickets(projects, report_date, tz)
 
+        # Project Manager A-Z, then the most overdue project first
         rows = sorted(impl.values(), key=lambda r: (
-            not r['is_overdue'], -r['total_overdue_days'], r['name'].lower()))
+            not r['manager'], r['manager'].lower(),
+            -r['total_overdue_days'], r['name'].lower()))
+        # Project hours: highest Bug fix % first, projects without one last
+        hour_rows = sorted(rows, key=lambda r: (
+            hours[r['project_id']]['bug_pct'] is None,
+            -(hours[r['project_id']]['bug_pct'] or 0), r['name'].lower()))
         ticket_rows = sorted(
             (t for r in rows for t in tickets.get(r['project_id'], [])),
             key=lambda t: (-t['overdue'], t['project'].lower(), t['no']))
@@ -358,9 +379,9 @@ class FtPmsDailyReport(models.AbstractModel):
                   cell(hours_of(h['bug']), num=True),
                   cell(hours_of(h['internal']), num=True),
                   cell(hours_of(h['external']), num=True),
-                  cell('%.1f%%' % h['bug_pct'] if h['bug_pct'] is not None else None,
+                  cell('%.0f%%' % h['bug_pct'] if h['bug_pct'] is not None else None,
                        red=(h['bug_pct'] or 0) > BUG_FIX_RED_PCT, num=True)]
-                 for r in rows for h in [hours[r['project_id']]]],
+                 for r in hour_rows for h in [hours[r['project_id']]]],
                 note=_("Project-to-date actuals sum employee timesheets once "
                        "per task, including bug fixes. Balance = estimate less "
                        "actual hours. Bug fix %% = bug fix hours ÷ user story "
@@ -391,13 +412,61 @@ class FtPmsDailyReport(models.AbstractModel):
     # ------------------------------------------------------------------
     @api.model
     def _open_amc_projects(self):
-        """Active AMC projects that are not in the CLOSED stage: a closed
-        project is in no daily e-mail (same rule as Implementation)."""
-        projects = self.env['project.project'].sudo().search(
+        """Every active AMC project, closed-stage projects included (the
+        Support e-mail reports them too)."""
+        return self.env['project.project'].sudo().search(
             [('ft_project_type', '=', 'amc')])
-        closed = {stage.id: stage._ft_stage_key() == 'closed'
-                  for stage in projects.stage_id}
-        return projects.filtered(lambda p: not closed.get(p.stage_id.id))
+
+    @api.model
+    def _support_summary_section(self, projects, amc, tickets, report_date):
+        """First table of the Support e-mail: one line per AMC project."""
+        cell, hours_of = self._cell, self._hours
+        first = month_start(report_date)
+        Line = self.env['account.analytic.line'].sudo()
+        base = [('project_id', 'in', projects.ids), ('employee_id', '!=', False),
+                ('date', '>=', first), ('date', '<=', report_date)]
+        submitted = {p.id: h for p, h in Line._read_group(
+            base, ['project_id'], ['unit_amount:sum'])}
+        approved = {p.id: h for p, h in Line._read_group(
+            base + [('ft_approval_state', '=', 'approved')],
+            ['project_id'], ['unit_amount:sum'])}
+        # Last month billed: the AMC monthly report of the previous month
+        # (fixed for the whole month).
+        billed = {}
+        if 'ft.amc.monthly.report' in self.env:
+            for p, h in self.env['ft.amc.monthly.report'].sudo()._read_group(
+                    [('project_id', 'in', projects.ids),
+                     ('period_start', '=', first - relativedelta(months=1)),
+                     ('state', '!=', 'failed')],
+                    ['project_id'], ['total_hours:sum']):
+                billed[p.id] = h or 0.0
+        rows = []
+        for p in projects.sorted(lambda p: ((p.user_id.name or '').lower(),
+                                            (p.name or '').lower())):
+            rows.append([
+                cell(p.name, url=self._project_url(p.id)), cell(p.user_id.name),
+                cell(sum(1 for r in amc.get(p, []) if r['is_overdue']), num=True),
+                cell(sum(1 for t in tickets.get(p.id, []) if t['overdue']), num=True),
+                cell(hours_of(approved.get(p.id, 0.0)), num=True),
+                cell(hours_of(submitted.get(p.id, 0.0)), num=True),
+                cell(hours_of(billed[p.id]) if p.id in billed else None, num=True)])
+        return self._section(
+            'support_summary', _("Support projects overview"),
+            [_("Project"), _("Project manager"), _("Tasks overdue"),
+             _("Tickets overdue"), _("Approved h (MTD)"), _("Submitted h (MTD)"),
+             _("Last month billed h")],
+            rows,
+            note=_("Approved and submitted hours: time entries dated %(first)s – "
+                   "%(last)s (submitted = every hour logged, whatever the "
+                   "approval status). Last month billed h: total hours of the "
+                   "AMC monthly report of %(month)s; it stays the same all "
+                   "month.", first=format_date(self.env, first),
+                   last=format_date(self.env, report_date),
+                   month=(first - relativedelta(months=1)).strftime('%B')),
+            total=[cell(_("Total")), cell('')]
+            + [cell(sum(int(r[i]['v']) for r in rows), num=True) for i in (2, 3)]
+            + [cell(hours_of(sum(d.values())), num=True)
+               for d in (approved, submitted, billed)])
 
     @api.model
     def _collect_support_utilisation(self, report_date):
@@ -432,7 +501,6 @@ class FtPmsDailyReport(models.AbstractModel):
         months, labels, util_rows, totals = self._collect_support_utilisation(report_date)
         amc = self._collect_amc()
         amc_projects = self._open_amc_projects()
-        # tasks of a closed AMC project are not reported
         amc = {p: rows for p, rows in amc.items() if p in amc_projects}
 
         idle = [not any(r['hours']) for r in util_rows]
@@ -473,7 +541,7 @@ class FtPmsDailyReport(models.AbstractModel):
         tasks_section = self._section(
             'amc', _("Open AMC tasks"),
             [_("Project"), _("Task"), _("Assignee"), _("Stage"),
-             _("Original deadline"), _("Current deadline"), _("Total days"),
+             _("Original deadline"), _("Current deadline"), _("Task age (days)"),
              _("Overdue days")],
             [[cell(r['project_name'], url=r['project_url']),
               cell(r['task_name'], url=r['task_url']), cell(r['assignees']),
@@ -484,7 +552,8 @@ class FtPmsDailyReport(models.AbstractModel):
             note=_(
                 "%(tasks)s open task(s) in %(projects)s AMC project(s) · "
                 "%(overdue)s overdue · %(days)s overdue day(s) in total. "
-                "Overdue days are measured against the current deadline.",
+                "Task age = days since the task was created; overdue days "
+                "are measured against the current deadline.",
                 tasks=len(task_rows),
                 projects=len({r['project_id'] for r in task_rows}),
                 overdue=len(overdue),
@@ -494,18 +563,29 @@ class FtPmsDailyReport(models.AbstractModel):
             amc_projects, report_date, company._ft_daily_report_tz())
         ticket_rows = sorted(
             (ticket for rows in tickets.values() for ticket in rows),
-            key=lambda ticket: (-ticket['overdue'], ticket['project'].lower(), ticket['no']))
+            key=lambda ticket: (-ticket['age'], ticket['project'].lower(), ticket['no']))
         tickets_section = self._section(
             'tickets', _("Open AMC tickets"),
             [_("Ticket"), _("Project"), _("Summary"), _("Assignee"),
-             _("Status"), _("Due date"), _("Overdue days")],
+             _("Status"), _("Due date"), _("Ticket age (days)"), _("Overdue days")],
             [[cell(ticket['no']), cell(ticket['project']), cell(ticket['name']),
-              cell(ticket['assignee']), cell(ticket['state']), cell(ticket['due']),
+              cell(ticket['assignee']), cell(ticket['state']),
+              cell(ticket['due'], red=bool(ticket['overdue'])),
+              cell(ticket['age'], num=True),
               cell(ticket['overdue'], red=bool(ticket['overdue']), num=True)]
-             for ticket in ticket_rows])
+             for ticket in ticket_rows],
+            note=_("Ticket age = days since the ticket was created, oldest "
+                   "first. Overdue days = days since the due date; red = the "
+                   "due date has passed."))
+        summary_section = self._support_summary_section(
+            amc_projects, amc, tickets, report_date)
+        qa_person, qa_project = self._qa_activity_sections(
+            report_date - timedelta(days=QA_WINDOW_DAYS - 1), report_date,
+            company._ft_daily_report_tz(), project_ids=amc_projects.ids)
         return self._payload(
             'support', report_date, intro,
-            [util_section, tasks_section, tickets_section], limit,
+            [summary_section, util_section, tasks_section, tickets_section,
+             qa_person, qa_project], limit,
             {'amc_task_count': len(task_rows)},
             cc_users=self._internal(
                 amc_projects.user_id | amc_projects.technical_lead_id))
@@ -620,6 +700,19 @@ class FtPmsDailyReport(models.AbstractModel):
             Paragraph('Dear %s,' % text(payload['user_name']), st_p),
             Paragraph(text(payload['intro']), st_p),
         ]
+
+        def legend_table():
+            legend = payload['legend']
+            return Table(
+                [[Paragraph(text(item[0]), st_b) for item in legend]],
+                colWidths=[width / len(legend)] * len(legend),
+                style=TableStyle(
+                    [('BACKGROUND', (i, 0), (i, 0), colors.HexColor(item[1]))
+                     for i, item in enumerate(legend)]
+                    + [('TOPPADDING', (0, 0), (-1, -1), 6), ('BOTTOMPADDING', (0, 0), (-1, -1), 6)]))
+
+        if payload['legend'] and payload.get('legend_top'):
+            story.extend([legend_table(), Spacer(1, 6)])
         for section in payload['sections']:
             story.append(Paragraph(text(section['title']), st_h))
             if section['note']:
@@ -638,8 +731,9 @@ class FtPmsDailyReport(models.AbstractModel):
                 ('BACKGROUND', (0, 0), (-1, 0), colors.HexColor('#e6eef8')),
                 ('LINEBELOW', (0, 0), (-1, -1), 0.5, colors.HexColor('#d5dbe3')),
                 ('VALIGN', (0, 0), (-1, -1), 'TOP'),
-                ('LEFTPADDING', (0, 0), (-1, -1), 5), ('RIGHTPADDING', (0, 0), (-1, -1), 5),
-                ('TOPPADDING', (0, 0), (-1, -1), 4), ('BOTTOMPADDING', (0, 0), (-1, -1), 4),
+                ('LEFTPADDING', (0, 0), (-1, -1), 4), ('RIGHTPADDING', (0, 0), (-1, -1), 4),
+                ('TOPPADDING', (0, 0), (-1, -1), 2.5), ('BOTTOMPADDING', (0, 0), (-1, -1), 2.5),
+                ('BOX', (0, 0), (-1, -1), 0.6, colors.HexColor('#c9d3e0')),
             ]
             for line, row in enumerate(rows, start=1):
                 if section['row_red'][line - 1]:
@@ -659,18 +753,16 @@ class FtPmsDailyReport(models.AbstractModel):
             if section['total']:
                 data.append([Paragraph(text(v['v'] if v['v'] != '—' else ''), st_b)
                              for v in section['total']])
-            story.append(Table(data, colWidths=col_widths, repeatRows=1,
-                               style=TableStyle(cmds)))
-        if payload['legend']:
-            story.append(Spacer(1, 10))
-            legend = payload['legend']
-            story.append(Table(
-                [[Paragraph(text(item[0]), st_b) for item in legend]],
-                colWidths=[width / len(legend)] * len(legend),
-                style=TableStyle(
-                    [('BACKGROUND', (i, 0), (i, 0), colors.HexColor(item[1]))
-                     for i, item in enumerate(legend)]
-                    + [('TOPPADDING', (0, 0), (-1, -1), 6), ('BOTTOMPADDING', (0, 0), (-1, -1), 6)])))
+            table_kw = dict(colWidths=col_widths, repeatRows=1, style=TableStyle(cmds))
+            try:
+                if payload.get('rounded'):
+                    table_kw['cornerRadii'] = [6, 6, 6, 6]
+                story.append(Table(data, **table_kw))
+            except TypeError:  # older reportlab: no rounded corners
+                table_kw.pop('cornerRadii', None)
+                story.append(Table(data, **table_kw))
+        if payload['legend'] and not payload.get('legend_top'):
+            story.extend([Spacer(1, 10), legend_table()])
         buffer = io.BytesIO()
         SimpleDocTemplate(buffer, pagesize=page, leftMargin=margin, rightMargin=margin,
                           topMargin=margin, bottomMargin=margin,
