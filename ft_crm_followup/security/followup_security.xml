@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Marketing: create, edit, upload and archive the follow-up content on
+         CRM > Configuration > Automated Follow-up > Content. -->
+    <record id="group_followup_marketing" model="res.groups">
+        <field name="name">Follow-up Content (Marketing)</field>
+        <field name="implied_ids" eval="[(4, ref('base.group_user'))]"/>
+        <field name="comment">Can manage the content of the CRM automated follow-up.</field>
+    </record>
+    <!-- The CRM app and its Configuration menu must be visible to reach the page. -->
+    <record id="crm.crm_menu_root" model="ir.ui.menu">
+        <field name="group_ids" eval="[(4, ref('ft_crm_followup.group_followup_marketing'))]"/>
+    </record>
+    <record id="crm.crm_menu_config" model="ir.ui.menu">
+        <field name="group_ids" eval="[(4, ref('ft_crm_followup.group_followup_marketing'))]"/>
+    </record>
+</odoo>

@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Salesperson: company mobile, e-mail and WhatsApp number -->
+    <record id="view_users_form_followup" model="ir.ui.view">
+        <field name="name">res.users.form.ft.crm.followup</field>
+        <field name="model">res.users</field>
+        <field name="inherit_id" ref="base.view_users_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//notebook" position="inside">
+                <page string="Customer Follow-up" name="ft_crm_followup">
+                    <group>
+                        <field name="ft_followup_mobile"/>
+                        <field name="ft_followup_email" widget="email"/>
+                        <field name="ft_followup_gateway_id" options="{'no_create': True}"/>
+                    </group>
+                </page>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- Account: DND -->
+    <record id="view_partner_form_followup" model="ir.ui.view">
+        <field name="name">res.partner.form.ft.crm.followup</field>
+        <field name="model">res.partner</field>
+        <field name="inherit_id" ref="base.view_partner_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//notebook" position="inside">
+                <page name="ft_followup_messaging_notebook" string="Messaging Notebook"
+                      groups="sales_team.group_sale_salesman">
+                    <field name="ft_followup_account_log_ids" readonly="1" nolabel="1"
+                           invisible="not is_company"
+                           context="{'form_view_ref': 'ft_crm_followup.view_followup_log_form'}">
+                        <list create="false" edit="false" delete="false">
+                            <field name="date"/>
+                            <field name="subject"/>
+                            <field name="content_id"/>
+                            <field name="partner_id" string="Recipient"/>
+                            <field name="user_id" optional="show"/>
+                            <field name="email_state" widget="badge"/>
+                            <field name="whatsapp_state" widget="badge"/>
+                            <field name="email_error" optional="hide"/>
+                            <field name="whatsapp_error" optional="hide"/>
+                        </list>
+                    </field>
+                    <field name="ft_followup_contact_log_ids" readonly="1" nolabel="1"
+                           invisible="is_company"
+                           context="{'form_view_ref': 'ft_crm_followup.view_followup_log_form'}">
+                        <list create="false" edit="false" delete="false">
+                            <field name="date"/>
+                            <field name="subject"/>
+                            <field name="content_id"/>
+                            <field name="partner_id" string="Recipient"/>
+                            <field name="user_id" optional="show"/>
+                            <field name="email_state" widget="badge"/>
+                            <field name="whatsapp_state" widget="badge"/>
+                            <field name="email_error" optional="hide"/>
+                            <field name="whatsapp_error" optional="hide"/>
+                        </list>
+                    </field>
+                </page>
+            </xpath>
+            <!-- DND as a toggle at the top of the account form -->
+            <xpath expr="//sheet/group" position="before">
+                <div class="d-flex align-items-center gap-2 mb-3" invisible="not is_company">
+                    <label for="ft_followup_dnd" class="fw-bold mb-0"/>
+                    <field name="ft_followup_dnd" widget="boolean_toggle" nolabel="1"/>
+                </div>
+            </xpath>
+            <xpath expr="//field[@name='category_id']" position="after">
+                <field name="ft_followup_last_date" invisible="not is_company or not ft_followup_last_date"
+                       groups="!base.group_system"/>
+                <!-- Testing helper, administrators only: change these dates to test
+                     the 7-day and 30-day rules without waiting. -->
+                <field name="ft_followup_last_date" readonly="0" invisible="not is_company"
+                       groups="base.group_system"/>
+                <field name="ft_followup_last_call_date" readonly="0" invisible="not is_company"
+                       groups="base.group_system"/>
+            </xpath>
+            <!-- Balance the two columns: the account details move below the
+                 address, the rest stays on the right. -->
+            <xpath expr="//div[hasclass('o_address_format')]" position="after">
+                <field name="account_status_id" position="move"/>
+                <field name="duplicate_check" position="move"/>
+                <field name="company_eid" position="move"/>
+                <field name="employees" position="move"/>
+                <field name="annual_revenue_amount" position="move"/>
+                <field name="annual_revenue_range" position="move"/>
+                <field name="source_id" position="move"/>
+                <field name="sub_vertical" position="move"/>
+                <field name="pain_points" position="move"/>
+                <field name="working_date" position="move"/>
+                <field name="rating" position="move"/>
+                <field name="first_activity_datetime" position="move"/>
+                <field name="last_activity_datetime" position="move"/>
+                <field name="contact_eid" position="move"/>
+                <field name="contact_account" position="move"/>
+                <field name="contact_linkedin" position="move"/>
+                <field name="department" position="move"/>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- CRM stage / account status: follow-up frequency -->
+    <record id="crm_stage_form_followup" model="ir.ui.view">
+        <field name="name">crm.stage.form.ft.crm.followup</field>
+        <field name="model">crm.stage</field>
+        <field name="inherit_id" ref="crm.crm_stage_form"/>
+        <field name="arch" type="xml">
+            <field name="is_won" position="after">
+                <field name="ft_followup_frequency"/>
+            </field>
+        </field>
+    </record>
+
+    <record id="crm_stage_tree_followup" model="ir.ui.view">
+        <field name="name">crm.stage.list.ft.crm.followup</field>
+        <field name="model">crm.stage</field>
+        <field name="inherit_id" ref="crm.crm_stage_tree"/>
+        <field name="arch" type="xml">
+            <field name="is_won" position="after">
+                <field name="ft_followup_frequency"/>
+            </field>
+        </field>
+    </record>
+
+    <record id="account_status_form_followup" model="ir.ui.view">
+        <field name="name">res.partner.account.status.form.ft.crm.followup</field>
+        <field name="model">res.partner.account.status</field>
+        <field name="inherit_id" ref="bt_contact_customization.view_res_partner_account_status_form"/>
+        <field name="arch" type="xml">
+            <field name="description" position="after">
+                <field name="ft_followup_frequency"/>
+            </field>
+        </field>
+    </record>
+</odoo>

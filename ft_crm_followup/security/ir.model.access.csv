@@ -1,0 +1,6 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_followup_content_user,ft.crm.followup.content user,model_ft_crm_followup_content,sales_team.group_sale_salesman,1,0,0,0
+access_followup_content_marketing,ft.crm.followup.content marketing,model_ft_crm_followup_content,ft_crm_followup.group_followup_marketing,1,1,1,0
+access_followup_content_manager,ft.crm.followup.content manager,model_ft_crm_followup_content,sales_team.group_sale_manager,1,1,1,1
+access_followup_log_user,ft.crm.followup.log user,model_ft_crm_followup_log,sales_team.group_sale_salesman,1,0,0,0
+access_followup_log_manager,ft.crm.followup.log manager,model_ft_crm_followup_log,sales_team.group_sale_manager,1,1,0,1

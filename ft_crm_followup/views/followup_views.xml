@@ -1,0 +1,284 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Content library -->
+    <record id="view_followup_content_list" model="ir.ui.view">
+        <field name="name">ft.crm.followup.content.list</field>
+        <field name="model">ft.crm.followup.content</field>
+        <field name="arch" type="xml">
+            <list>
+                <header>
+                    <button name="action_followup_run_now" type="object" string="Run Follow-up Now"
+                            class="btn-primary" display="always"
+                            groups="sales_team.group_sale_manager,base.group_system"/>
+                </header>
+                <field name="sequence" widget="handle"/>
+                <field name="name"/>
+                <field name="email_subject" optional="show"/>
+                <field name="category"/>
+                <field name="industry_id"/>
+                <field name="channel"/>
+                <field name="account_status"/>
+                <field name="specific_date"/>
+                <field name="automatic_sending" widget="boolean_toggle" readonly="1"/>
+                <field name="log_count"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_followup_content_form" model="ir.ui.view">
+        <field name="name">ft.crm.followup.content.form</field>
+        <field name="model">ft.crm.followup.content</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_archive_content" type="object" string="Archive"
+                            invisible="lifecycle == 'archived'"
+                            confirm="The content will not be selected for new sending. E-mails already queued are NOT cancelled and previous deliveries are not undone."/>
+                    <field name="lifecycle" invisible="1"/>
+                </header>
+                <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_open_logs" type="object" class="oe_stat_button"
+                                icon="fa-paper-plane"
+                                groups="sales_team.group_sale_salesman">
+                            <field name="log_count" widget="statinfo" string="Deliveries"/>
+                        </button>
+                    </div>
+                    <widget name="web_ribbon" title="Archived" bg_color="text-bg-danger" invisible="active"/>
+                    <field name="active" invisible="1"/>
+                    <div class="oe_title">
+                        <label for="name"/>
+                        <h1><field name="name" placeholder="e.g. Case study: retail CRM"/></h1>
+                    </div>
+                    <group>
+                        <group>
+                            <field name="automatic_sending" widget="boolean_toggle"
+                                   groups="sales_team.group_sale_manager,base.group_system"/>
+                            <field name="automatic_sending" widget="boolean_toggle" readonly="1"
+                                   groups="!sales_team.group_sale_manager,!base.group_system"/>
+                            <field name="email_subject" required="automatic_sending"/>
+                            <field name="category"/>
+                            <field name="industry_id" options="{'no_create': True}"
+                                   placeholder="Any"/>
+                            <field name="specific_date"/>
+                        </group>
+                        <group>
+                            <field name="channel"/>
+                            <field name="whatsapp_template_ids" widget="many2many_tags"
+                                   invisible="channel == 'email'"/>
+                            <field name="account_status"/>
+                            <field name="attachment_ids" widget="many2many_binary"/>
+                            <field name="sequence"/>
+                        </group>
+                    </group>
+                    <p class="text-muted">
+                        With automatic sending disabled, content is only stored. Enable Automatic
+                        Sending makes it eligible to be sent automatically to the accounts matching its Technology, Industry, Channel
+                        and Account Status ("Any" matches all): customers every Wednesday,
+                        opportunities at the frequency of their stage. Each account receives a
+                        content once, in the order of the list. Content with a Date is
+                        sent only on that date, instead of the regular content and whatever the
+                        Technology and Industry. On WhatsApp the attachment is sent as media
+                        with the Body as caption; without attachment the Body is sent as text.
+                    </p>
+                    <field name="body_html" placeholder="Body..."/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_followup_content_search" model="ir.ui.view">
+        <field name="name">ft.crm.followup.content.search</field>
+        <field name="model">ft.crm.followup.content</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="industry_id"/>
+                <filter name="library" string="Library" domain="[('lifecycle', '=', 'library')]"/>
+                <filter name="ready" string="Automatic Sending Enabled" domain="[('lifecycle', '=', 'ready')]"/>
+                <filter name="archived" string="Archived"
+                        domain="[('active', '=', False)]"/>
+                <group>
+                    <filter name="group_category" string="Technology" context="{'group_by': 'category'}"/>
+                    <filter name="group_industry" string="Industry" context="{'group_by': 'industry_id'}"/>
+                    <filter name="group_channel" string="Channel" context="{'group_by': 'channel'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_followup_content" model="ir.actions.act_window">
+        <field name="name">Follow-up Content</field>
+        <field name="res_model">ft.crm.followup.content</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <!-- Log -->
+    <record id="view_followup_log_list" model="ir.ui.view">
+        <field name="name">ft.crm.followup.log.list</field>
+        <field name="model">ft.crm.followup.log</field>
+        <field name="arch" type="xml">
+            <list create="false" edit="false">
+                <header>
+                    <button name="action_followup_run_now" type="object" string="Run Follow-up Now"
+                            class="btn-primary" display="always"
+                            groups="sales_team.group_sale_manager,base.group_system"/>
+                </header>
+                <field name="date"/>
+                <field name="account_id"/>
+                <field name="partner_id"/>
+                <field name="lead_id" optional="show"/>
+                <field name="user_id"/>
+                <field name="content_id"/>
+                <field name="frequency"/>
+                <field name="state" widget="badge"
+                       decoration-success="state == 'sent'" decoration-info="state == 'queued'"
+                       decoration-danger="state == 'failed'" decoration-muted="state == 'skipped'"/>
+                <field name="skip_reason" optional="show"/>
+                <field name="email_state" widget="badge"
+                       decoration-success="email_state == 'sent'"
+                       decoration-info="email_state == 'queued'"
+                       decoration-danger="email_state == 'failed'"/>
+                <field name="email_error" optional="show"/>
+                <field name="whatsapp_state" widget="badge"
+                       decoration-success="whatsapp_state == 'sent'"
+                       decoration-danger="whatsapp_state == 'failed'"/>
+                <field name="whatsapp_error" optional="show"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_followup_log_form" model="ir.ui.view">
+        <field name="name">ft.crm.followup.log.form</field>
+        <field name="model">ft.crm.followup.log</field>
+        <field name="arch" type="xml">
+            <form create="false" edit="false">
+                <header>
+                    <button name="action_retry" type="object" string="Retry Failed Channel"
+                            class="btn-primary"
+                            invisible="not content_id or (email_state != 'failed' and whatsapp_state != 'failed')"
+                            groups="sales_team.group_sale_manager,base.group_system"/>
+                    <field name="state" widget="statusbar" statusbar_visible="queued,sent"/>
+                </header>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="date"/>
+                            <field name="account_id"/>
+                            <field name="partner_id"/>
+                            <field name="lead_id"/>
+                            <field name="user_id"/>
+                            <field name="content_id"/>
+                            <field name="frequency"/>
+                            <field name="skip_reason" invisible="not skip_reason"/>
+                            <field name="attempts"/>
+                        </group>
+                        <group>
+                            <field name="email_state"/>
+                            <field name="email_error"/>
+                            <field name="mail_id"/>
+                            <field name="whatsapp_state"/>
+                            <field name="whatsapp_error"/>
+                            <field name="whatsapp_number"/>
+                            <field name="whatsapp_message_id"/>
+                        </group>
+                    </group>
+                    <group string="Message" invisible="not content_id">
+                        <field name="subject"/>
+                        <field name="content_body" nolabel="1" colspan="2"/>
+                    </group>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_followup_log_search" model="ir.ui.view">
+        <field name="name">ft.crm.followup.log.search</field>
+        <field name="model">ft.crm.followup.log</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="account_id"/>
+                <field name="user_id"/>
+                <field name="content_id"/>
+                <filter name="sent" string="Sent" domain="[('state', '=', 'sent')]"/>
+                <filter name="queued" string="Queued" domain="[('state', '=', 'queued')]"/>
+                <filter name="skipped" string="Skipped" domain="[('state', '=', 'skipped')]"/>
+                <filter name="failed" string="Failed"
+                        domain="['|', ('email_state', '=', 'failed'), ('whatsapp_state', '=', 'failed')]"/>
+                <filter name="date" string="Date" date="date"/>
+                <group>
+                    <filter name="group_user" string="Salesperson" context="{'group_by': 'user_id'}"/>
+                    <filter name="group_content" string="Content" context="{'group_by': 'content_id'}"/>
+                    <filter name="group_date" string="Date" context="{'group_by': 'date:day'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <record id="action_followup_log" model="ir.actions.act_window">
+        <field name="name">Follow-up Log</field>
+        <field name="res_model">ft.crm.followup.log</field>
+        <field name="view_mode">list,form</field>
+    </record>
+
+    <!-- Messaging Notebook: history of the automated messages -->
+    <record id="view_followup_notebook_list" model="ir.ui.view">
+        <field name="name">ft.crm.followup.log.notebook.list</field>
+        <field name="model">ft.crm.followup.log</field>
+        <field name="priority">30</field>
+        <field name="arch" type="xml">
+            <list create="false" edit="false" delete="false">
+                <field name="subject"/>
+                <field name="content_id"/>
+                <field name="account_id" string="Customer / Account"/>
+                <field name="partner_id" string="Contact"/>
+                <field name="date"/>
+                <field name="user_id" optional="hide"/>
+                <field name="email_state" string="Email Status" widget="badge"
+                       decoration-success="email_state == 'sent'"
+                       decoration-info="email_state == 'queued'"
+                       decoration-danger="email_state == 'failed'"/>
+                <field name="email_error" optional="hide"/>
+                <field name="whatsapp_state" string="WhatsApp Status" widget="badge"
+                       decoration-success="whatsapp_state == 'sent'"
+                       decoration-danger="whatsapp_state == 'failed'"/>
+                <field name="whatsapp_error" optional="hide"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="action_followup_notebook" model="ir.actions.act_window">
+        <field name="name">Messaging Notebook</field>
+        <field name="res_model">ft.crm.followup.log</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('content_id', '!=', False)]</field>
+        <field name="view_ids" eval="[(5, 0, 0),
+            (0, 0, {'view_mode': 'list', 'view_id': ref('view_followup_notebook_list')}),
+            (0, 0, {'view_mode': 'form', 'view_id': ref('view_followup_log_form')})]"/>
+    </record>
+
+    <record id="action_followup_run_now" model="ir.actions.server">
+        <field name="name">Run Follow-up Now</field>
+        <field name="model_id" ref="model_ft_crm_followup_engine"/>
+        <field name="state">code</field>
+        <field name="code">action = model.action_run_now()</field>
+    </record>
+
+    <menuitem id="menu_followup_root" name="Automated Follow-up"
+              parent="crm.crm_menu_config" sequence="90"
+              groups="sales_team.group_sale_manager,base.group_system,ft_crm_followup.group_followup_marketing"/>
+    <!-- Explicitly disable the existing menu on module upgrade. -->
+    <record id="menu_followup_notebook" model="ir.ui.menu">
+        <field name="name">Messaging Notebook</field>
+        <field name="active" eval="False"/>
+    </record>
+    <menuitem id="menu_followup_content" name="Content" parent="menu_followup_root"
+              action="action_followup_content" sequence="10"/>
+    <menuitem id="menu_followup_log" name="Log" parent="menu_followup_root"
+              action="action_followup_log" sequence="20"
+              groups="sales_team.group_sale_manager,base.group_system"/>
+    <menuitem id="menu_followup_run_now" name="Run Now" parent="menu_followup_root"
+              action="action_followup_run_now" sequence="30"
+              groups="sales_team.group_sale_manager,base.group_system"/>
+</odoo>

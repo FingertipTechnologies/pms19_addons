@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_view_form_followup" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.inherit.ft.crm.followup</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="crm.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='crm']" position="inside">
+                <block title="Automated Customer Follow-up" name="ft_crm_followup">
+                    <setting id="ft_followup_enabled"
+                             help="Send the WhatsApp + e-mail follow-up and create the monthly call tasks automatically. Nothing is sent while this is off.">
+                        <field name="ft_followup_enabled"/>
+                    </setting>
+                    <setting id="ft_followup_weekends"
+                             help="By default nothing is sent on Saturday and Sunday.">
+                        <field name="ft_followup_send_on_weekends"/>
+                    </setting>
+                    <setting id="ft_followup_sender"
+                             help="All follow-up e-mails leave from this mailbox (e.g. the support Gmail account), under the salesperson's name; replies go to the salesperson's company e-mail.">
+                        <field name="ft_followup_sender_email" placeholder="support@yourcompany.com"/>
+                    </setting>
+                    <setting id="ft_followup_whatsapp"
+                             help="Off: e-mail only. On: each follow-up is also sent from the salesperson's WhatsApp number.">
+                        <field name="ft_followup_whatsapp_enabled"/>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+</odoo>
