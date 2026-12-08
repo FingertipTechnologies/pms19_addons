@@ -20,7 +20,7 @@
     #     have no entry; the next Re-Open creates "Reopen <count>".
     # 19.0.1.4.1: latest_reopen_reason_id stored (saving the inline reason
     #   failed: 'Cannot convert ...latest_reopen_reason_id to SQL').
-    'version': '19.0.1.4.5',
+    'version': '19.0.1.4.6',
     'category': 'Quality Assurance',
     'summary': 'Test Plans, Scenarios, Test Cases & Bug Tickets — all-in-one QA suite',
     'description': """

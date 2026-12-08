@@ -17,7 +17,7 @@
     #     protected / sequenced set (they were matched by label and never
     #     were), and the five lifecycle dates the form showed as editable are
     #     now read-only unless the user may edit project dates.
-    'version': '19.0.1.0.0',
+    'version': '19.0.1.1.0',
     'summary': 'KICKOFF stage, automatic actual stage-entry dates and the '
                'Technical Architect planning-date rights for Implementation '
                'projects.',

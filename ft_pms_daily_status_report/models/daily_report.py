@@ -1,3 +1,4 @@
+import math
 import io
 import logging
 from collections import defaultdict
@@ -27,7 +28,8 @@ REPORT_TYPES = [
     ('timesheet', 'Timesheet Report'),
 ]
 # Always in CC of every daily e-mail, whatever the recipient configuration.
-MANDATORY_CC = ('shebin@fingertipplus.com',)
+MANDATORY_CC = ('shebin@fingertipplus.com', 'rashidha@fingertipplus.com',
+                'finance@fingertipplus.com')
 CONFIG_MODEL = 'ft.pms.daily.report.config'
 BUG_FIX_RED_PCT = 10      # Bug fix % above this is highlighted
 UTILISATION_MONTHS = 6    # current month to date + the five before it
@@ -189,14 +191,17 @@ class FtPmsDailyReport(models.AbstractModel):
     def _cell(self, value, red=False, url=None, num=False, bg=None):
         if value is None or value is False or value == '':
             value = '—'
+        elif isinstance(value, float):   # whole numbers (Timesheet passes text)
+            value = self._hours(value)
         return {'v': value if isinstance(value, str) else str(value),
                 'red': bool(red), 'url': url, 'num': num, 'bg': bg}
 
     @api.model
     def _hours(self, value):
-        """12.46 -> '12.5', 12.00 -> '12' (one decimal at most)."""
-        text = ('%.1f' % (value or 0.0)).rstrip('0').rstrip('.')
-        return text or '0'
+        """Rounded to a whole number, half up: 12.46 -> '12', 12.5 -> '13'.
+        Only the Timesheet Report keeps decimals (its own format)."""
+        value = value or 0.0
+        return '%d' % (math.floor(abs(value) + 0.5) * (1 if value >= 0 else -1))
 
     @api.model
     def _section(self, key, title, headers, rows, note=None, total=None,

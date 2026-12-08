@@ -135,7 +135,7 @@ class QATestCase(models.Model):
                 vals['executed_by'] = vals.get('executed_by') or self.env.user.id
                 vals['executed_date'] = (vals.get('executed_date')
                                          or fields.Date.context_today(self))
-            elif vals.get('status') in ('pass', 'fail'):
+            elif vals.get('status') in ('pass', 'fail', 'blocked'):
                 vals.update(self._ft_execution_vals(vals['status']))
         records = super().create(vals_list)
         # Junior-QA test cases sit in 'pending_approval' for the PM to review
@@ -161,7 +161,10 @@ class QATestCase(models.Model):
         # in the form). Only records whose status really changes are stamped.
         vals = {k: v for k, v in vals.items()
                 if k not in ('executed_by', 'executed_date')}
-        changed = self.filtered(lambda r: r.status != vals['status'])
+        # The list's Mark as ... actions stamp every selected case, also one
+        # already in that status (executed again / Executed By still empty).
+        changed = self if self.env.context.get('ft_stamp_all') else self.filtered(
+            lambda r: r.status != vals['status'])
         res = True
         if changed:
             res = super(QATestCase, changed).write(
@@ -171,15 +174,18 @@ class QATestCase(models.Model):
         return res
 
     def _ft_execution_vals(self, status):
-        """Pass / Fail: Executed By = the user changing the status, Executed
-        Date = today. Not Executed: both cleared. Blocked: left as they are
-        (the case was not executed)."""
-        if status in ('pass', 'fail'):
+        """Pass / Fail / Blocked: Executed By = the user changing the
+        status, Executed Date = today. Not Executed: both cleared."""
+        if status in ('pass', 'fail', 'blocked'):
             return {'executed_date': fields.Date.context_today(self),
                     'executed_by': self.env.user.id}
         if not status or status == 'not_executed':
             return {'executed_date': False, 'executed_by': False}
         return {}
+
+    def action_mark_status(self, status):
+        """List > Actions > Mark as Pass / Fail / Blocked."""
+        return self.with_context(ft_stamp_all=True).write({'status': status})
 
     @api.onchange('status')
     def _onchange_status_execution(self):

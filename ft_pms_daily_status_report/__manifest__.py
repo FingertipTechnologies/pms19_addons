@@ -37,7 +37,7 @@
     #   start; resource plan per week Working Days, W labels, AMC /
     #   Implementation split; timesheet split into submitted / approved /
     #   approved by PM with two decimals.
-    'version': '19.0.4.6.0',
+    'version': '19.0.4.11.0',
     'summary': 'Daily insight e-mails: Implementation, Support, Development, '
                'QA, Sales, Trainee, Marketing and Resource Plan',
     'category': 'Project',

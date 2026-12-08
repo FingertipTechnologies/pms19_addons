@@ -157,4 +157,33 @@
         <field name="view_mode">list,form</field>
         <field name="search_view_id" ref="qa_testapp_view_test_case_search"/>
     </record>
+    <!-- List > Actions: set the status of the selected test cases -->
+    <record id="action_test_case_mark_pass" model="ir.actions.server">
+        <field name="name">Mark as Pass</field>
+        <field name="model_id" ref="model_qa_testapp_test_case"/>
+        <field name="binding_model_id" ref="model_qa_testapp_test_case"/>
+        <field name="binding_view_types">list</field>
+        <field name="state">code</field>
+        <field name="code">records.action_mark_status('pass')</field>
+    </record>
+
+    <!-- List > Actions: set the status of the selected test cases -->
+    <record id="action_test_case_mark_fail" model="ir.actions.server">
+        <field name="name">Mark as Fail</field>
+        <field name="model_id" ref="model_qa_testapp_test_case"/>
+        <field name="binding_model_id" ref="model_qa_testapp_test_case"/>
+        <field name="binding_view_types">list</field>
+        <field name="state">code</field>
+        <field name="code">records.action_mark_status('fail')</field>
+    </record>
+
+    <!-- List > Actions: set the status of the selected test cases -->
+    <record id="action_test_case_mark_blocked" model="ir.actions.server">
+        <field name="name">Mark as Blocked</field>
+        <field name="model_id" ref="model_qa_testapp_test_case"/>
+        <field name="binding_model_id" ref="model_qa_testapp_test_case"/>
+        <field name="binding_view_types">list</field>
+        <field name="state">code</field>
+        <field name="code">records.action_mark_status('blocked')</field>
+    </record>
 </odoo>

@@ -30,12 +30,17 @@ LAKH = 100000.0
 SALES_WORDS = ('sales', 'business development')
 # Resource plan colours (average planned hours per working day).
 TOTAL_YELLOW = '#fff2b3'   # per-person total cells / rows
+TS_RED = '#f8c4c0'         # Timesheet Report: no hours that day
+TS_ORANGE = '#ffe0b3'      # Timesheet Report: below 9 hours
 PLAN_GREY, PLAN_YELLOW, PLAN_GREEN, PLAN_RED = '#dfe2e6', '#ffe699', '#c6e9d0', '#f8bcc0'
 
 
 def monday_of(day):
     return day - timedelta(days=day.weekday())
 
+
+# Project Coordinators listed with the QA in the resource plan (first names).
+QA_PLAN_COORDINATORS = ('ashitha', 'shweta')
 
 class FtPmsDailyReportInsights(models.AbstractModel):
     _inherit = 'ft.pms.daily.report'
@@ -275,16 +280,32 @@ class FtPmsDailyReportInsights(models.AbstractModel):
     def _qa_counts(self, first_day, last_day, tz):
         """{(user id, project id): [executed, bugs raised, sign-offs]}.
 
-        Executed: test cases whose LATEST execution falls in the period (a
-        test case keeps only its last execution). Bugs: QA bugs reported.
+        Executed: test cases set to Pass / Fail in the period (Executed By,
+        or the Status history before it). Bugs: QA bugs reported.
         Sign-offs: regression (REG) sign-offs stamped on projects."""
         counts = defaultdict(lambda: [0, 0, 0])
         utc_from, utc_to = self._utc_bounds(first_day, last_day, tz)
-        for user, project, count in self.env['qa_testapp.test_case'].sudo()._read_group(
-                [('executed_by', '!=', False), ('executed_date', '>=', first_day),
-                 ('executed_date', '<=', last_day)],
-                ['executed_by', 'project_id'], ['__count']):
-            counts[(user.id, project.id)][0] += count
+        TestCase = self.env['qa_testapp.test_case'].sudo()
+        executed = {(c.executed_by.id, c.project_id.id, c.id) for c in TestCase.search(
+            [('executed_by', '!=', False), ('status', 'in', ('pass', 'fail')),
+             ('executed_date', '>=', first_day),
+             ('executed_date', '<=', last_day)])}
+        # Executed By is stamped only since Nov 2026: earlier runs are read
+        # from the Status history (changed to Pass / Fail, by whom, when).
+        labels = [label for key, label in TestCase._fields['status'].selection
+                  if key in ('pass', 'fail')]
+        for value in self.env['mail.tracking.value'].sudo().search([
+                ('field_id', '=', self.env['ir.model.fields']._get(
+                    'qa_testapp.test_case', 'status').id),
+                ('new_value_char', 'in', labels),
+                ('mail_message_id.date', '>=', utc_from),
+                ('mail_message_id.date', '<', utc_to)]):
+            message = value.mail_message_id
+            case = TestCase.browse(message.res_id).exists()
+            if case and message.create_uid:
+                executed.add((message.create_uid.id, case.project_id.id, case.id))
+        for uid, pid, _case in executed:
+            counts[(uid, pid)][0] += 1
         for user, project, count in self.env['qa_testapp.ticket'].sudo()._read_group(
                 [('reporter_id', '!=', False), ('reported_date', '>=', utc_from),
                  ('reported_date', '<', utc_to)],
@@ -426,10 +447,9 @@ class FtPmsDailyReportInsights(models.AbstractModel):
 
         executed_section = month_section(
             'qa_months_executed', _("Six-month QA performance | Test cases executed"), 0,
-            _("Test cases executed per month, summed across projects (closed "
-              "projects included). A test case keeps only its latest "
-              "execution, so a case re-run in a later month is counted in "
-              "that later month only."))
+            _("Test cases executed (status set to Pass / Fail) per month, "
+              "summed across projects (closed projects included). A test case "
+              "counts once per tester per month."))
         bugs_section = month_section(
             'qa_months_bugs', _("Six-month QA performance | Bugs raised"), 1,
             _("Bugs raised per month, summed across projects (closed projects "
@@ -579,8 +599,32 @@ class FtPmsDailyReportInsights(models.AbstractModel):
             pipeline=self._lakh(sum(open_leads.mapped('expected_revenue')), company),
             month=report_date.strftime('%B'),
             won=self._lakh(won_value, company), wins=won_count)
+        # Per owner: open pipeline expected to close from this month to the
+        # end of the 6th month after it (one total, no monthly breakup).
+        horizon = first_day + relativedelta(months=7, days=-1)
+        window = open_leads.filtered(
+            lambda l: l.date_deadline and first_day <= l.date_deadline <= horizon)
+        owners = sorted(set(window.mapped('user_id')),
+                        key=lambda u: (not u, (u.name or '').lower()))
+        owner_total = self._section(
+            'pipeline_owner', _("Pipeline value by owner | %(first)s – %(last)s",
+                                first=format_date(self.env, first_day, date_format='MMM y'),
+                                last=format_date(self.env, horizon, date_format='MMM y')),
+            [_("Owner"), _("Opportunities"), _("Pipeline value")],
+            [[cell(user.name or _("Unassigned")),
+              cell(len(own), num=True),
+              cell(self._lakh(sum(own.mapped('expected_revenue')), company), num=True)]
+             for user in owners
+             for own in [window.filtered(lambda l, u=user: l.user_id == u)]],
+            note=_("Open opportunities whose expected closing date falls between "
+                   "%(first)s and %(last)s (this month and the next 6 months).",
+                   first=format_date(self.env, first_day),
+                   last=format_date(self.env, horizon)),
+            total=[cell(_("Total")), cell(len(window), num=True),
+                   cell(self._lakh(sum(window.mapped('expected_revenue')), company),
+                        num=True)])
         return self._payload('sales', report_date, intro,
-                             [pipeline, closing, won, closures], limit)
+                             [owner_total, pipeline, closing, won, closures], limit)
 
     # ------------------------------------------------------------------
     # 6. Trainee Performance (PMs, TLs, trainees and management)
@@ -779,6 +823,9 @@ class FtPmsDailyReportInsights(models.AbstractModel):
             if role in role_type:
                 return role
             job = self._job_name(employee)
+            # Only these Project Coordinators are planned as QA.
+            if (employee.name or '').strip().lower().split(' ')[0] in QA_PLAN_COORDINATORS:
+                return 'qa'
             if role == 'trainee':
                 if any(w in job for w in ('tester', 'testing', 'qa', 'quality')):
                     return 'qa'
@@ -786,8 +833,16 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                     return 'dev'
             return 'dev_lead' if role == 'tl' else None
 
+        # External testers / developers (Bug Only groups) are not planned.
+        external = set()
+        for xmlid in ('qa_testapp.group_qa_bug_only',
+                      'qa_testapp.group_qa_external_developer'):
+            group = self.env.ref(xmlid, raise_if_not_found=False)
+            external |= set(group.sudo().user_ids.ids) if group else set()
         employees, role_of = {}, {}
         for employee in self._employees():
+            if employee.user_id.id in external or 'external' in self._job_name(employee):
+                continue
             role = plan_role(employee)
             if role:
                 employees[employee.user_id.id] = employee
@@ -933,15 +988,20 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                 approved[employee][i] += hours
                 by_pm[(employee, line.ft_approved_by_id)][i] += hours
 
-        # every decimal kept (2 places), not rounded to one
-        hours_of = lambda h: '%.2f' % (h or 0.0)  # noqa: E731
+        # hours:minutes, as Odoo shows time (8.5 -> 8:30)
+        def hours_of(h):
+            minutes = int(round((h or 0.0) * 60))
+            return '%d:%02d' % divmod(minutes, 60)
+        # 0 / blank: red; below 9 hours: light orange; 9 and more: no colour
+        day_cell = lambda h: cell(hours_of(h), num=True, bg=(  # noqa: E731
+            TS_RED if round((h or 0.0) * 60) <= 0 else TS_ORANGE if round(h * 60) < 540 else None))
         ordered = sorted(submitted, key=lambda e: (e.name or '').lower())
         day_headers = [day.strftime('%d') for day in days]
 
         def table(key, title, data, note):
             return self._section(
                 key, title, [_("Employee Name")] + day_headers,
-                [[cell(e.name)] + [cell(hours_of(h), num=True) for h in data[e]]
+                [[cell(e.name)] + [day_cell(h) for h in data[e]]
                  for e in ordered],
                 note=note,
                 total=[cell(_("Total hours"))]
@@ -953,7 +1013,7 @@ class FtPmsDailyReportInsights(models.AbstractModel):
         pm_section = self._section(
             'ts_approved_pm', _("Approved by PM"),
             [_("Employee Name"), _("PM Name")] + day_headers,
-            [[cell(e.name), cell(u.name)] + [cell(hours_of(h), num=True) for h in by_pm[(e, u)]]
+            [[cell(e.name), cell(u.name)] + [day_cell(h) for h in by_pm[(e, u)]]
              for e, u in pm_keys],
             note=_("Approved hours of each employee split by the PM who "
                    "approved them (Reviewed By): one line per employee and PM."),
@@ -962,11 +1022,11 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                for i in range(len(days))])
 
         intro = _(
-            "Timesheet hours per employee for the last %(count)s working days "
+            "Timesheet hours (hours:minutes) per employee for the last %(count)s working days "
             "(Monday to Friday), %(first)s through %(last)s, latest date "
             "first.", count=len(days), first=format_date(self.env, days[-1]),
             last=format_date(self.env, days[0]))
-        return self._payload('timesheet', report_date, intro, [
+        payload = self._payload('timesheet', report_date, intro, [
             table('ts_submitted', _("Submitted hours"), submitted,
                   _("Total hours submitted by each employee on each date, "
                     "whatever the approval status.")),
@@ -977,3 +1037,7 @@ class FtPmsDailyReportInsights(models.AbstractModel):
         ], limit, cc_users=self._internal(
             self.env['hr.employee'].sudo().search(
                 [('user_id', '!=', False)]).user_id))
+        payload['legend'] = [(_("Red   0 hours / blank"), TS_RED),
+                             (_("Light orange   below 9 h"), TS_ORANGE)]
+        payload['legend_top'] = True
+        return payload

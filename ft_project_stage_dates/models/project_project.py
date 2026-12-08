@@ -1,6 +1,10 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
 
+from odoo.addons.project_date_extension.models.project_date_extension_request import (
+    _stage_planned_date_field,
+)
+
 # Groups that decide who may edit the PLANNED lifecycle dates directly.
 APPROVER_GROUP = 'project_date_extension.group_project_date_extension_approver'
 TECHNICAL_ARCHITECT_GROUP = 'ft_project_stage_dates.group_technical_architect'
@@ -205,6 +209,18 @@ class ProjectProject(models.Model):
             return
         user = self.env.user
         if user.has_group(APPROVER_GROUP):
+            # Administrators too: a planned date still empty may be filled,
+            # one already set only changes through an approved Date
+            # Extension Request (applied as superuser).
+            changed = [label for name, label in self._sequenced_date_fields()
+                       if name in vals and any(
+                           project[name] and project[name] != fields.Date.to_date(vals[name])
+                           for project in self)]
+            if changed:
+                raise UserError(_(
+                    "%(dates)s cannot be changed directly. Raise a Date "
+                    "Extension Request; the date changes once it is approved.",
+                    dates=", ".join(changed)))
             return
         if user.has_group(TECHNICAL_ARCHITECT_GROUP) and all(
                 project._pl_in_early_stage() for project in self):
@@ -254,8 +270,30 @@ class ProjectProject(models.Model):
         projects._pl_stamp_actual_stage_dates()
         return projects
 
+    def _pl_check_stage_planned_date(self, stage_id):
+        """A project moves forward to a stage only up to that stage's
+        planned date: once the date has passed, a Date Extension Request
+        must be approved first (administrators included)."""
+        stage = self.env['project.project.stage'].browse(stage_id)
+        field = _stage_planned_date_field(stage)
+        if not field or field not in self._fields:
+            return
+        today = fields.Date.context_today(self)
+        for project in self:
+            planned = project[field]
+            if (planned and today > planned and project.stage_id != stage
+                    and stage.sequence > project.stage_id.sequence):
+                raise UserError(_(
+                    "%(project)s cannot move to %(stage)s: its planned date "
+                    "(%(date)s) has passed. Raise a Date Extension Request "
+                    "and move the stage once it is approved.",
+                    project=project.display_name, stage=stage.name,
+                    date=fields.Date.to_string(planned)))
+
     def write(self, vals):
         self._pl_guard_actual_date_vals(vals)
+        if vals.get('stage_id') and not self.env.su:
+            self._pl_check_stage_planned_date(vals['stage_id'])
         res = super().write(vals)
         # A type change re-homes the project (ft_project_lifecycle) through a
         # nested write that does carry stage_id; the check on ft_project_type
