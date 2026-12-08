@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Meta Log Search View -->
+    <record id="view_meta_log_search" model="ir.ui.view">
+        <field name="name">meta.log.search</field>
+        <field name="model">meta.log</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="name"/>
+                <field name="leadgen_id"/>
+                <field name="meta_form_id"/>
+                <field name="crm_lead_id"/>
+                <filter name="filter_inbound" string="Inbound (Leads)" domain="[('direction', '=', 'inbound')]"/>
+                <filter name="filter_outbound" string="Outbound (CAPI)" domain="[('direction', '=', 'outbound')]"/>
+                <separator/>
+                <filter name="filter_success" string="Success" domain="[('status', '=', 'success')]"/>
+                <filter name="filter_failed" string="Failed" domain="[('status', '=', 'failed')]"/>
+                <separator/>
+                <filter name="filter_repeated" string="Repeated Failures" domain="[('occurrence_count', '&gt;', 1)]"/>
+                <group name="group_by">
+                    <filter name="group_direction" string="Direction" context="{'group_by': 'direction'}"/>
+                    <filter name="group_status" string="Status" context="{'group_by': 'status'}"/>
+                    <filter name="group_form" string="Form" context="{'group_by': 'meta_form_id'}"/>
+                    <filter name="group_date" string="Date" context="{'group_by': 'create_date'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+
+    <!-- Meta Log Tree View -->
+    <record id="view_meta_log_tree" model="ir.ui.view">
+        <field name="name">meta.log.tree</field>
+        <field name="model">meta.log</field>
+        <field name="arch" type="xml">
+            <list string="Meta Sync Logs" create="false" edit="false">
+                <field name="last_seen" string="Last Occurred"/>
+                <field name="name"/>
+                <field name="direction" widget="badge" decoration-info="direction == 'inbound'" decoration-primary="direction == 'outbound'"/>
+                <field name="status" widget="badge" decoration-success="status == 'success'" decoration-danger="status == 'failed'"/>
+                <field name="occurrence_count" string="Hits" widget="badge" decoration-warning="occurrence_count &gt; 1" decoration-danger="occurrence_count &gt;= 5"/>
+                <field name="meta_form_id"/>
+                <field name="leadgen_id"/>
+                <field name="crm_lead_id"/>
+            </list>
+        </field>
+    </record>
+
+    <!-- Meta Log Form View -->
+    <record id="view_meta_log_form" model="ir.ui.view">
+        <field name="name">meta.log.form</field>
+        <field name="model">meta.log</field>
+        <field name="arch" type="xml">
+            <form string="Meta Sync Log" create="false" edit="false">
+                <sheet>
+                    <div class="oe_title">
+                        <h1><field name="name"/></h1>
+                    </div>
+                    <group>
+                        <group>
+                            <field name="create_date" string="First Detected"/>
+                            <field name="last_seen" string="Last Detected"/>
+                            <field name="occurrence_count" string="Total Occurrences"/>
+                            <field name="direction"/>
+                            <field name="status"/>
+                        </group>
+                        <group>
+                            <field name="meta_form_id"/>
+                            <field name="leadgen_id"/>
+                            <field name="crm_lead_id"/>
+                            <field name="error_hash" groups="base.group_no_one"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Request Payload">
+                            <field name="request_data"/>
+                        </page>
+                        <page string="Response Payload">
+                            <field name="response_data"/>
+                        </page>
+                        <page string="Error Message" invisible="not error_message">
+                            <field name="error_message"/>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- Meta Log Action -->
+    <record id="action_meta_log" model="ir.actions.act_window">
+        <field name="name">Meta Sync Logs</field>
+        <field name="res_model">meta.log</field>
+        <field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_meta_log_search"/>
+    </record>
+</odoo>

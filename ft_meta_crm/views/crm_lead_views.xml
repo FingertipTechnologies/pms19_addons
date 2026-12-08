@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- CRM Lead Form Extension for Meta Lead Ads -->
+    <record id="view_crm_lead_form_inherit_meta" model="ir.ui.view">
+        <field name="name">crm.lead.form.inherit.meta</field>
+        <field name="model">crm.lead</field>
+        <field name="inherit_id" ref="crm.crm_lead_view_form"/>
+        <field name="priority">20</field>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet/notebook" position="inside">
+                <page string="Meta Ads" name="meta_ads" invisible="not meta_lead_id">
+                    <group>
+                        <group string="Meta Ad Identifiers">
+                            <field name="meta_lead_id"/>
+                            <field name="meta_page_id"/>
+                            <field name="meta_form_id"/>
+                            <field name="meta_conversion_sent"/>
+                        </group>
+                    </group>
+                    <group string="Raw Form Submission Data">
+                        <field name="meta_raw_data" nolabel="1"/>
+                    </group>
+                </page>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- CRM Lead Tree Extension -->
+    <record id="view_crm_lead_tree_inherit_meta" model="ir.ui.view">
+        <field name="name">crm.lead.tree.inherit.meta</field>
+        <field name="model">crm.lead</field>
+        <field name="inherit_id" ref="crm.crm_case_tree_view_leads"/>
+        <field name="arch" type="xml">
+            <xpath expr="//list" position="inside">
+                <field name="meta_lead_id" optional="hide"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

@@ -1,0 +1,89 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_view_form_meta_crm" model="ir.ui.view">
+        <field name="name">res.config.settings.view.form.meta.crm</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="crm.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//app[@name='crm']" position="inside">
+                <block title="Meta (Facebook &amp; Instagram) Lead Ads &amp; Conversions" name="meta_crm_integration">
+                    <setting id="meta_credentials_setting" string="Meta API Credentials"
+                             help="App ID and Secret from Meta for Developers (developers.facebook.com).">
+                        <div class="content-group">
+                            <div class="row mt16">
+                                <label for="meta_app_id" string="App ID" class="col-lg-3 o_light_label"/>
+                                <field name="meta_app_id" placeholder="e.g. 392471910456933"/>
+                            </div>
+                            <div class="row mt8">
+                                <label for="meta_app_secret" string="App Secret" class="col-lg-3 o_light_label"/>
+                                <field name="meta_app_secret" password="True" placeholder="App Secret for signature verification"/>
+                            </div>
+                            <div class="row mt8">
+                                <label for="meta_access_token" string="Access Token" class="col-lg-3 o_light_label"/>
+                                <field name="meta_access_token" password="True" placeholder="Permanent System User Token"/>
+                            </div>
+                        </div>
+                    </setting>
+
+                    <setting id="meta_webhook_setting" string="Webhook Endpoint"
+                             help="Configure this URL and verification token in your Meta App Webhook settings (Page > leadgen).">
+                        <div class="content-group">
+                            <div class="row mt16">
+                                <label for="meta_webhook_url" string="Callback URL" class="col-lg-3 o_light_label"/>
+                                <field name="meta_webhook_url" readonly="1" widget="CopyClipboardChar"/>
+                            </div>
+                            <div class="row mt8">
+                                <label for="meta_verify_token" string="Verify Token" class="col-lg-3 o_light_label"/>
+                                <field name="meta_verify_token"/>
+                            </div>
+                        </div>
+                    </setting>
+
+                    <setting id="meta_conversion_api_setting" string="Conversions API (CAPI)"
+                             help="Send CRM lead progress (e.g. Qualified, Won) back to Meta Events Manager to optimize ads.">
+                        <div class="content-group">
+                            <div class="row mt16">
+                                <label for="meta_dataset_id" string="Dataset / Pixel ID" class="col-lg-3 o_light_label"/>
+                                <field name="meta_dataset_id" placeholder="e.g. 2771649579884359"/>
+                            </div>
+                        </div>
+                    </setting>
+
+                    <setting id="meta_lead_defaults_setting" string="Incoming Lead Defaults"
+                             help="Specify default record type, sales team, and salesperson for incoming Meta leads.">
+                        <div class="content-group">
+                            <div class="row mt16">
+                                <label for="meta_default_type" string="Create As" class="col-lg-3 o_light_label"/>
+                                <field name="meta_default_type"/>
+                            </div>
+                            <div class="row mt8">
+                                <label for="meta_default_team_id" string="Sales Team" class="col-lg-3 o_light_label"/>
+                                <field name="meta_default_team_id"/>
+                            </div>
+                            <div class="row mt8">
+                                <label for="meta_default_user_id" string="Default Owner" class="col-lg-3 o_light_label"/>
+                                <field name="meta_default_user_id"/>
+                            </div>
+                        </div>
+                    </setting>
+
+                    <setting id="meta_reliability_setting" string="Failure Protection &amp; Rate Limiting"
+                             help="Exponential backoff, auto-disabling, and admin alerts to prevent database bloat and API bans.">
+                        <div class="content-group">
+                            <div class="row mt16">
+                                <label for="meta_max_consecutive_failures" string="Max Failures" class="col-lg-3 o_light_label"/>
+                                <field name="meta_max_consecutive_failures" style="width: 100px;"/>
+                                <span class="text-muted ms-2">consecutive errors before auto-disabling sync and alerting admins</span>
+                            </div>
+                            <div class="row mt8">
+                                <label for="meta_backoff_base_minutes" string="Base Backoff" class="col-lg-3 o_light_label"/>
+                                <field name="meta_backoff_base_minutes" style="width: 100px;"/>
+                                <span class="text-muted ms-2">minutes delay on 1st error (doubles on each consecutive error)</span>
+                            </div>
+                        </div>
+                    </setting>
+                </block>
+            </xpath>
+        </field>
+    </record>
+</odoo>

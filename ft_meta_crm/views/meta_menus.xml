@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Meta Root Menu under CRM Configuration -->
+    <menuitem id="menu_meta_root"
+              name="Meta Lead Ads"
+              parent="crm.crm_menu_config"
+              sequence="50"
+              groups="sales_team.group_sale_manager"/>
+
+    <menuitem id="menu_meta_pages"
+              name="Facebook Pages"
+              parent="menu_meta_root"
+              action="action_meta_page"
+              sequence="10"/>
+
+    <menuitem id="menu_meta_forms"
+              name="Lead Forms"
+              parent="menu_meta_root"
+              action="action_meta_form"
+              sequence="20"/>
+
+    <menuitem id="menu_meta_logs"
+              name="Sync Logs"
+              parent="menu_meta_root"
+              action="action_meta_log"
+              sequence="30"/>
+</odoo>

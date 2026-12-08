@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Meta Page Tree View -->
+    <record id="view_meta_page_tree" model="ir.ui.view">
+        <field name="name">meta.page.tree</field>
+        <field name="model">meta.page</field>
+        <field name="arch" type="xml">
+            <list string="Facebook Pages">
+                <field name="name"/>
+                <field name="page_id"/>
+                <field name="form_count"/>
+                <field name="active" widget="boolean_toggle"/>
+            </list>
+        </field>
+    </record>
+
+    <!-- Meta Page Form View -->
+    <record id="view_meta_page_form" model="ir.ui.view">
+        <field name="name">meta.page.form</field>
+        <field name="model">meta.page</field>
+        <field name="arch" type="xml">
+            <form string="Facebook Page">
+                <header>
+                    <button name="action_fetch_forms" string="Fetch Lead Forms" type="object" class="btn-primary" icon="fa-refresh"/>
+                    <button name="action_subscribe_webhook" string="Subscribe Webhook" type="object" class="btn-secondary" icon="fa-bell"/>
+                </header>
+                <sheet>
+                    <div class="oe_title">
+                        <label for="name" class="oe_edit_only"/>
+                        <h1><field name="name" placeholder="e.g. Fingertip Technologies Official"/></h1>
+                    </div>
+                    <group>
+                        <group>
+                            <field name="page_id"/>
+                            <field name="active" widget="boolean_toggle"/>
+                        </group>
+                        <group>
+                            <field name="access_token" password="True" placeholder="Leave empty to use global token"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Lead Generation Forms">
+                            <field name="form_ids">
+                                <list string="Forms" create="false" edit="false">
+                                    <field name="name"/>
+                                    <field name="form_id"/>
+                                    <field name="cus_campaign_id"/>
+                                    <field name="lead_count"/>
+                                    <field name="active" widget="boolean_toggle"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <!-- Meta Page Action -->
+    <record id="action_meta_page" model="ir.actions.act_window">
+        <field name="name">Facebook Pages</field>
+        <field name="res_model">meta.page</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">
+                Add your Facebook Page to sync Lead Ads with Odoo CRM.
+            </p>
+        </field>
+    </record>
+</odoo>
