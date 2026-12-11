@@ -1379,14 +1379,23 @@ class ProjectTask(models.Model):
                     and task.project_id.ft_project_type != 'implementation'):
                 continue
 
-            if (task.project_id.ft_project_type == 'implementation'
-                    and task.task_source == 'planned'
-                    and (task.project_id.stage_id.with_context(lang='en_US').name
-                         or '').strip().lower() not in DISCOVERY_STAGE_NAMES):
-                raise ValidationError(_(
-                    "Planned Task Source is allowed only when the Implementation "
-                    "project is in Discovery."
-                ))
+            if task.project_id.ft_project_type == 'implementation':
+                stage_name = (
+                    task.project_id.stage_id.with_context(lang='en_US').name or ''
+                ).strip().lower()
+                in_discovery = stage_name in DISCOVERY_STAGE_NAMES
+                if in_discovery and task.task_source in ('unplanned', 'change_request', 'enhancement'):
+                    raise ValidationError(_(
+                        "Only Planned Task Source is allowed when the Implementation "
+                        "project is in Discovery."
+                    ))
+                if (not in_discovery
+                        and task.task_source == 'planned'
+                        and task.task_type in ('user_story', 'testing')):
+                    raise ValidationError(_(
+                        "Planned Task Source is allowed only when the Implementation "
+                        "project is in Discovery."
+                    ))
 
             if task.task_source in TICKET_REQUIRED_SOURCES:
                 # The label rather than the stored key, so the message reads

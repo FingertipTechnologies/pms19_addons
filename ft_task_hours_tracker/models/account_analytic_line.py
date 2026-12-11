@@ -225,6 +225,16 @@ class AccountAnalyticLine(models.Model):
             "the project's Rework Rate."
         ) % (task.name, task.stage_id.name))
 
+    def _ft_check_task_not_planned(self, task):
+        """Refuse time entry on a task still sitting in the Planned stage."""
+        if self.env.su or not task:
+            return
+        if (task.stage_id.with_context(lang='en_US').name or '').strip().lower() != 'planned':
+            return
+        raise UserError(_(
+            'Move the task to the "Working" stage before logging time.'
+        ))
+
     def _ft_check_task_required(self, project, task_id):
         """Refuse project time that is not booked against a task.
 
@@ -510,6 +520,7 @@ class AccountAnalyticLine(models.Model):
             if vals.get('task_id'):
                 task = self.env['project.task'].browse(vals['task_id'])
                 self._ft_check_task_not_completed(task)
+                self._ft_check_task_not_planned(task)
                 # After the completed-task check, before the project/billable
                 # filters below: both rules apply to every project.
                 employee = self._ft_vals_employee(vals)
@@ -570,6 +581,7 @@ class AccountAnalyticLine(models.Model):
                     if 'task_id' in vals else line.task_id
                 )
                 self._ft_check_task_not_completed(target_task)
+                self._ft_check_task_not_planned(target_task)
             # Content edits only: approval stamps and other bookkeeping writes
             # must not be refused over a line's historical assignee.
             if any(field in vals for field in FT_TIMESHEET_CONTENT_FIELDS):

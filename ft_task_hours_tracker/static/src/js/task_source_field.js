@@ -3,8 +3,7 @@ import { registry } from "@web/core/registry";
 import { SelectionField, selectionField } from "@web/views/fields/selection/selection_field";
 export class TaskSourceField extends SelectionField {
     get options() {
-        const allowed = ["user_story", "testing"].includes(this.props.record.data.task_type);
-        return super.options.filter(([value]) => allowed || value !== "unplanned");
+        return super.options;
     }
     get string() {
         // Keep historical values readable without offering them as new choices.

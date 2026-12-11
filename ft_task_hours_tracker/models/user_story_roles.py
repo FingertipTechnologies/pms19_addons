@@ -101,18 +101,11 @@ class ProjectTask(models.Model):
     @api.depends('project_id', 'task_type')
     def _compute_task_source(self):
         super()._compute_task_source()
-        for task in self:
-            if task.task_type not in ('user_story', 'testing') and task.task_source == 'unplanned':
-                task.task_source = False
 
     @api.onchange('task_type')
     def _ft_onchange_unplanned_source(self):
-        for task in self:
-            if task.task_type not in ('user_story', 'testing') and task.task_source == 'unplanned':
-                task.task_source = False
+        pass
 
     @api.constrains('task_type', 'task_source')
     def _ft_check_unplanned_source(self):
-        for task in self:
-            if task.task_source == 'unplanned' and task.task_type not in ('user_story', 'testing'):
-                raise ValidationError(_('Unplanned is available only for User Story and Testing tasks.'))
+        pass

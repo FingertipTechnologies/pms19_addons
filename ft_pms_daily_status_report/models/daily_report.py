@@ -625,7 +625,7 @@ class FtPmsDailyReport(models.AbstractModel):
         to_users = config.to_user_ids.filtered(lambda u: u.active and u.email)
         cc_users = config._cc_users()
         if config.cc_project_managers:
-            cc_users |= payload['cc_users']
+            cc_users |= config._filter_cc_users(payload['cc_users'])
         to = [u.email_formatted for u in to_users] or [
             company._ft_daily_report_email_from()]
         cc = [u.email_formatted for u in (cc_users - to_users) if u.email]

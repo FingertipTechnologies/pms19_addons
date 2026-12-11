@@ -21,6 +21,15 @@ DEFAULT_ROLES = {
 DEFAULT_CC_USER_NAMES = {'qa': ('Ashitha', 'Shwetha')}
 
 
+# Groups whose members must never be added to CC for a given report type.
+EXCLUDED_CC_GROUPS = {
+    'qa': (
+        'qa_testapp.group_qa_bug_only',
+        'qa_testapp.group_qa_external_developer',
+    ),
+}
+
+
 class FtPmsDailyReportConfig(models.Model):
     """Who receives each daily e-mail. One line per report: ONE consolidated
     e-mail is sent per report and day, to the "To" users, with every employee
@@ -69,6 +78,22 @@ class FtPmsDailyReportConfig(models.Model):
         for config in self:
             config.recipient_count = len(config._cc_users())
 
+    def _excluded_cc_groups(self):
+        self.ensure_one()
+        groups = self.env['res.groups'].sudo()
+        for xmlid in EXCLUDED_CC_GROUPS.get(self.report_type, ()):
+            group = self.env.ref(xmlid, raise_if_not_found=False)
+            if group:
+                groups |= group
+        return groups
+
+    def _filter_cc_users(self, users):
+        self.ensure_one()
+        excluded_groups = self._excluded_cc_groups()
+        return users.sudo().filtered(
+            lambda u: u.active and not u.share and not (excluded_groups & u.all_group_ids)
+        )
+
     def _cc_users(self):
         """Internal active users of the CC job roles + the extra CC users."""
         self.ensure_one()
@@ -77,7 +102,7 @@ class FtPmsDailyReportConfig(models.Model):
             users |= self.env['hr.employee'].sudo().search([
                 ('job_id', 'in', self.job_ids.ids), ('user_id', '!=', False),
             ]).user_id
-        return users.sudo().filtered(lambda u: u.active and not u.share)
+        return self._filter_cc_users(users)
 
     @api.model
     def _default_vals(self, report_type):

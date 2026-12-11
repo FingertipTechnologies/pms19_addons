@@ -40,7 +40,7 @@
                 <attribute name="readonly">ft_milestone_plan_locked or ft_milestone_done_locked</attribute>
             </field>
             <field name="due_date" position="attributes">
-                <attribute name="readonly">not is_date_extension_approver or ft_milestone_done_locked</attribute>
+                <attribute name="readonly">not is_date_extension_approver</attribute>
             </field>
             <field name="description" position="attributes">
                 <attribute name="readonly">ft_milestone_done_locked</attribute>

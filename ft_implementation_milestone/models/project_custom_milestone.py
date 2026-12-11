@@ -111,9 +111,12 @@ class ProjectCustomMilestone(models.Model):
         if not done:
             return
         if vals is not None:
+            editable = set(FT_DONE_EDITABLE_FIELDS)
+            if self.env.user.has_group(APPROVER_GROUP):
+                editable.add('due_date')
             blocked = [
                 f for f in vals
-                if f not in FT_DONE_EDITABLE_FIELDS
+                if f not in editable
                 and not f.startswith(('message_', 'activity_'))
             ]
             if vals.get('status') == 'not_started':
