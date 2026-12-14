@@ -1431,6 +1431,8 @@ class ProjectTask(models.Model):
 
     @api.constrains('project_id')
     def _check_task_project_required(self):
+        if self.env.su:
+            return
         for task in self:
             if not task.project_id:
                 raise ValidationError(_(
@@ -1440,6 +1442,8 @@ class ProjectTask(models.Model):
     @api.constrains('task_type', 'task_source')
     def _check_task_source_required(self):
         """Require a source for User Story and Testing, including imports."""
+        if self.env.su:
+            return
         for task in self:
             if task.task_type in ('user_story', 'testing') and not task.task_source:
                 raise ValidationError(_(
