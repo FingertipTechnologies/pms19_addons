@@ -85,6 +85,13 @@ PROJECT_COORDINATOR_JOB_NAMES = (
     'project cordinator',   # legacy typo present in source data
 )
 
+# Digital Marketing Managers run the marketing projects end to end: they may
+# perform any stage movement, Testing -> Completed included, and reopen a
+# completed task.
+DIGITAL_MARKETING_MANAGER_JOB_NAMES = (
+    'digital marketing manager',
+)
+
 # Project Managers keep the same freedom over the workflow EXCEPT the final
 # sign-off - see _check_user_story_stage_move.
 PROJECT_MANAGER_JOB_NAMES = (
@@ -1072,7 +1079,8 @@ class ProjectTask(models.Model):
         return self.env.user.id
 
     def _ft_user_can_reopen(self, user=None):
-        """The project's PM, a PM / Project Coordinator job, or an admin.
+        """The project's PM, a PM / Project Coordinator / Digital Marketing
+        Manager job, or an admin.
 
         project.user_id counts on its own, so a PM by project who carries no
         Project Manager job title is still the PM for this purpose.
@@ -1085,7 +1093,7 @@ class ProjectTask(models.Model):
             return True
         employee = user.sudo().employee_id
         job_name = (employee.job_id.name or '').strip().lower() if employee else ''
-        return job_name in PM_JOB_NAMES
+        return job_name in PM_JOB_NAMES + DIGITAL_MARKETING_MANAGER_JOB_NAMES
 
     def _ft_check_reopen_permission(self):
         for task in self:
@@ -1119,8 +1127,9 @@ class ProjectTask(models.Model):
                         or all(task._ft_user_can_reopen() for task in self)):
                     return
                 raise UserError(_(
-                    "Only a Tester, the Project Manager or a Project "
-                    "Coordinator can reopen a completed task."))
+                    "Only a Tester, the Project Manager, a Project "
+                    "Coordinator or a Digital Marketing Manager can reopen "
+                    "a completed task."))
             raise UserError(_(
                 "A completed task can only be moved to the Reopen status."))
 
@@ -1534,11 +1543,12 @@ class ProjectTask(models.Model):
             if employee else ''
         )
 
-        # Project Coordinators own the workflow and may perform any stage
-        # movement, including Testing -> Completed. The separate Planned-stage
-        # guard runs before this method, so even master access cannot move an
-        # existing task back to Planned.
-        if job_name in PROJECT_COORDINATOR_JOB_NAMES:
+        # Project Coordinators and Digital Marketing Managers own the workflow
+        # and may perform any stage movement, including Testing -> Completed.
+        # The separate Planned-stage guard runs before this method, so even
+        # master access cannot move an existing task back to Planned.
+        if job_name in (PROJECT_COORDINATOR_JOB_NAMES
+                        + DIGITAL_MARKETING_MANAGER_JOB_NAMES):
             return
 
         # Project Managers keep that same freedom over every OTHER transition,
@@ -1581,6 +1591,9 @@ class ProjectTask(models.Model):
                 ))
 
             transition = (source_name, target_name)
+            # Any assigned user may start work, regardless of their job role.
+            if transition == ('planned', 'working') and self.env.user in task.user_ids:
+                continue
             if role == 'developer' and self.env.user not in task.user_ids:
                 raise UserError(_(
                     "Only a developer assigned to this User Story can move it "
@@ -1591,7 +1604,7 @@ class ProjectTask(models.Model):
                 if target_name == 'completed':
                     raise UserError(_(
                         "Only a Software Tester, Junior Software Tester, "
-                        "Tester Lead or Project Coordinator can move a User "
+                        "Tester Lead, Project Coordinator or Digital Marketing Manager can move a User "
                         "Story from Testing to Completed."
                     ))
                 if role == 'developer':
