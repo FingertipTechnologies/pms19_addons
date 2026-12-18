@@ -15,7 +15,7 @@ class AccountAnalyticLineEntryCapture(models.Model):
         selection='_ft_entry_task_type_selection', string='Task Type',
         readonly=True, copy=False, index=True)
     ft_entry_stage_id = fields.Many2one(
-        'project.task.type', string='Task Status', readonly=True,
+        'project.task.type', string='Task Status',
         copy=False, ondelete='set null')
     # The name is kept as text too: a renamed or deleted stage must not
     # change what was recorded.
@@ -44,6 +44,10 @@ class AccountAnalyticLineEntryCapture(models.Model):
         return super().create(vals_list)
 
     def write(self, vals):
+        if 'ft_entry_stage_id' in vals and 'ft_entry_stage_name' not in vals:
+            # Corrected from the Timesheets list (bulk edit): keep the text copy in step.
+            stage = self.env['project.task.type'].browse(vals['ft_entry_stage_id'])
+            vals = dict(vals, ft_entry_stage_name=stage.sudo().name or False)
         if vals.get('task_id') and 'ft_entry_task_type' not in vals:
             # Moved to another task: the entry now describes that task.
             moved = self.filtered(lambda l: l.task_id.id != vals['task_id'])

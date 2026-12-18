@@ -26,9 +26,18 @@
         <field name="model">account.analytic.line</field>
         <field name="inherit_id" ref="hr_timesheet.hr_timesheet_line_tree"/>
         <field name="arch" type="xml">
+            <!-- Odoo 19 only offers multi-record editing with multi_edit;
+                 editable="top" alone edits one row at a time. -->
+            <xpath expr="/list" position="attributes">
+                <attribute name="multi_edit">1</attribute>
+            </xpath>
             <field name="task_id" position="after">
                 <field name="ft_entry_task_type" string="Task Type" optional="show"/>
-                <field name="ft_entry_stage_name" string="Task Status" optional="show"/>
+                <!-- Editable, so a selection can be moved to e.g. Working in bulk. -->
+                <field name="ft_entry_stage_id" string="Task Status" optional="show"
+                       options="{'no_create': True, 'no_open': True}"
+                       domain="[('project_ids', 'in', project_id)]"
+                       readonly="readonly_timesheet or not task_id"/>
             </field>
         </field>
     </record>
