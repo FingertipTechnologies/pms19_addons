@@ -1,0 +1,6 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_leave_type,leave type,model_ft_erp_leave_type,base.group_user,1,0,0,0
+access_holiday,holiday,model_ft_erp_holiday,base.group_user,1,0,0,0
+access_leave_balance,leave balance,model_ft_erp_leave_balance,base.group_user,1,0,0,0
+access_leave,leave,model_ft_erp_leave,base.group_user,1,1,1,1
+access_leave_refuse,leave refuse,model_ft_erp_leave_refuse,base.group_user,1,1,1,1

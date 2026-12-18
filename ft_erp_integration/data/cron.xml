@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <record id="cron_employee" model="ir.cron">
+        <field name="name">ERP: employees</field>
+        <field name="model_id" ref="hr.model_hr_employee"/>
+        <field name="state">code</field>
+        <field name="code">model._cron_ft_erp()</field>
+        <field name="interval_number">5</field>
+        <field name="interval_type">minutes</field>
+    </record>
+    <record id="cron_leave" model="ir.cron">
+        <field name="name">ERP: leave</field>
+        <field name="model_id" ref="model_ft_erp_leave"/>
+        <field name="state">code</field>
+        <field name="code">model._cron_erp()</field>
+        <field name="interval_number">10</field>
+        <field name="interval_type">minutes</field>
+    </record>
+    <record id="cron_balance" model="ir.cron">
+        <field name="name">ERP: leave balances</field>
+        <field name="model_id" ref="model_ft_erp_leave"/>
+        <field name="state">code</field>
+        <field name="code">model._cron_balances()</field>
+        <field name="interval_number">1</field>
+        <field name="interval_type">days</field>
+    </record>
+</odoo>

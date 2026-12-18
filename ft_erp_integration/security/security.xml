@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="rule_leave_user" model="ir.rule">
+        <field name="name">ERP leave: user</field>
+        <field name="model_id" ref="model_ft_erp_leave"/>
+        <field name="domain_force">['|', '|', ('employee_id.user_id', '=', user.id), ('employee_id', 'child_of', user.employee_ids.ids), ('employee_id.leave_manager_id', '=', user.id)]</field>
+        <field name="groups" eval="[(4, ref('base.group_user'))]"/>
+    </record>
+    <record id="rule_leave_officer" model="ir.rule">
+        <field name="name">ERP leave: time off officer</field>
+        <field name="model_id" ref="model_ft_erp_leave"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="groups" eval="[(4, ref('hr_holidays.group_hr_holidays_user'))]"/>
+    </record>
+    <record id="rule_leave_hr" model="ir.rule">
+        <field name="name">ERP leave: hr</field>
+        <field name="model_id" ref="model_ft_erp_leave"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="groups" eval="[(4, ref('hr.group_hr_user'))]"/>
+    </record>
+    <record id="rule_leave_balance_user" model="ir.rule">
+        <field name="name">ERP leave_balance: user</field>
+        <field name="model_id" ref="model_ft_erp_leave_balance"/>
+        <field name="domain_force">['|', '|', ('employee_id.user_id', '=', user.id), ('employee_id.parent_id.user_id', '=', user.id), ('employee_id.leave_manager_id', '=', user.id)]</field>
+        <field name="groups" eval="[(4, ref('base.group_user'))]"/>
+    </record>
+    <record id="rule_leave_balance_officer" model="ir.rule">
+        <field name="name">ERP leave_balance: time off officer</field>
+        <field name="model_id" ref="model_ft_erp_leave_balance"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="groups" eval="[(4, ref('hr_holidays.group_hr_holidays_user'))]"/>
+    </record>
+    <record id="rule_leave_balance_hr" model="ir.rule">
+        <field name="name">ERP leave_balance: hr</field>
+        <field name="model_id" ref="model_ft_erp_leave_balance"/>
+        <field name="domain_force">[(1, '=', 1)]</field>
+        <field name="groups" eval="[(4, ref('hr.group_hr_user'))]"/>
+    </record>
+</odoo>

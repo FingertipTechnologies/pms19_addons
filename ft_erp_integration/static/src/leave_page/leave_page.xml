@@ -1,0 +1,214 @@
+<?xml version="1.0" encoding="utf-8"?>
+<templates xml:space="preserve">
+<t t-name="ft_erp_integration.LeavePage">
+    <div class="o_ft_leave">
+        <div class="o_ft_leave_wrap">
+            <header>
+                <h1>Time Off</h1>
+                <div t-if="state.page.approvals.length or state.page.has_team or state.view !== 'me'" class="o_ft_seg" role="group" aria-label="View">
+                    <button type="button" t-att-aria-pressed="state.view === 'me' ? 'true' : 'false'" t-on-click="() => (state.view = 'me')">My time off</button>
+                    <button type="button" t-att-aria-pressed="state.view === 'team' ? 'true' : 'false'" t-on-click="() => (state.view = 'team')">
+                        To approve <span t-if="state.page.approvals.length" class="o_ft_count" t-out="state.page.approvals.length"/>
+                    </button>
+                    <button t-if="state.page.has_team" type="button" t-att-aria-pressed="state.view === 'history' ? 'true' : 'false'" t-on-click="openTeam">Team leave</button>
+                </div>
+            </header>
+            <div t-if="state.page.notice" class="alert alert-warning" t-out="state.page.notice"/>
+
+            <t t-if="state.view === 'me'">
+                <section t-if="types.some((t) => t.limited)" class="o_ft_balances">
+                    <div t-foreach="types.filter((t) => t.limited)" t-as="kind" t-key="kind.id" class="o_ft_balance">
+                        <h3 t-out="kind.name"/>
+                        <p class="o_ft_big"><b t-out="number(kind.available)"/> available</p>
+                        <p>Used <t t-out="number(kind.used)"/> of <t t-out="amount(kind.total, kind.balance_unit)"/></p>
+                        <p t-if="kind.pending" class="o_ft_wait"><t t-out="number(kind.pending)"/> waiting for approval</p>
+                    </div>
+                </section>
+
+                <div class="o_ft_columns">
+                    <form class="o_ft_panel" t-ref="form" t-on-submit.prevent="submit">
+                        <h2><t t-if="state.form.id">Change your request</t><t t-else="">Apply for leave</t></h2>
+                        <p class="o_ft_soft">Goes to <b t-out="state.page.approver"/> for approval.<t t-if="state.form.id"> It needs approval again after a change.</t></p>
+
+                        <p t-if="!types.length">You have no leave types yet. Ask HR.</p>
+                        <t t-else="">
+                            <div class="o_ft_field">
+                                <span class="o_ft_label">Leave type</span>
+                                <div class="o_ft_choices">
+                                    <button type="button" t-foreach="types" t-as="kind" t-key="kind.id" t-att-aria-pressed="state.form.type_id === kind.id ? 'true' : 'false'"
+                                            t-on-click="() => this.selectType(kind)">
+                                        <b t-out="kind.name"/>
+                                        <small t-if="kind.limited" t-out="amount(kind.available, kind.balance_unit)"/>
+                                        <small t-else="">No limit</small>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="o_ft_dates">
+                                <label class="o_ft_field"><span class="o_ft_label" t-out="type and type.unit === 'hour' ? 'Date' : 'From'"/>
+                                    <input type="date" name="date_from" required="required" class="form-control" t-att-value="state.form.date_from" t-on-change="(ev) => this.setDate('date_from', ev.target.value)"/></label>
+                                <label t-if="!type or type.unit !== 'hour'" class="o_ft_field"><span class="o_ft_label">To</span>
+                                    <input type="date" name="date_to" required="required" class="form-control" t-att-min="state.form.date_from" t-att-value="state.form.date_to" t-on-change="(ev) => this.setDate('date_to', ev.target.value)"/></label>
+                            </div>
+
+                            <t t-if="type and type.unit === 'half_day'">
+                                <div t-if="oneDay" class="o_ft_field">
+                                    <span class="o_ft_label">How much of the day</span>
+                                    <div class="o_ft_seg" role="group" aria-label="How much of the day">
+                                        <button type="button" data-session="full" t-att-aria-pressed="session === 'full' ? 'true' : 'false'" t-on-click="() => this.setSession('full')">Full day</button>
+                                        <button type="button" data-session="am" t-att-aria-pressed="session === 'am' ? 'true' : 'false'" t-on-click="() => this.setSession('am')">Forenoon</button>
+                                        <button type="button" data-session="pm" t-att-aria-pressed="session === 'pm' ? 'true' : 'false'" t-on-click="() => this.setSession('pm')">Afternoon</button>
+                                    </div>
+                                </div>
+                                <div t-else="" class="o_ft_dates">
+                                    <div class="o_ft_field">
+                                        <span class="o_ft_label">First day</span>
+                                        <div class="o_ft_seg" role="group" aria-label="First day">
+                                            <button type="button" data-first="am" t-att-aria-pressed="state.form.from_period === 'am' ? 'true' : 'false'" t-on-click="() => (state.form.from_period = 'am')">Full day</button>
+                                            <button type="button" data-first="pm" t-att-aria-pressed="state.form.from_period === 'pm' ? 'true' : 'false'" t-on-click="() => (state.form.from_period = 'pm')">Afternoon only</button>
+                                        </div>
+                                    </div>
+                                    <div class="o_ft_field">
+                                        <span class="o_ft_label">Last day</span>
+                                        <div class="o_ft_seg" role="group" aria-label="Last day">
+                                            <button type="button" data-last="pm" t-att-aria-pressed="state.form.to_period === 'pm' ? 'true' : 'false'" t-on-click="() => (state.form.to_period = 'pm')">Full day</button>
+                                            <button type="button" data-last="am" t-att-aria-pressed="state.form.to_period === 'am' ? 'true' : 'false'" t-on-click="() => (state.form.to_period = 'am')">Forenoon only</button>
+                                        </div>
+                                    </div>
+                                </div>
+                            </t>
+                            <div t-elif="type and type.unit === 'hour'" class="o_ft_dates">
+                                <label class="o_ft_field"><span class="o_ft_label">From time</span><input type="time" class="form-control" t-model="state.form.hour_from"/></label>
+                                <label class="o_ft_field"><span class="o_ft_label">To time</span><input type="time" class="form-control" t-model="state.form.hour_to"/></label>
+                            </div>
+                            <p t-elif="type" class="o_ft_soft"><t t-out="type.name"/> can only be taken as full days.</p>
+
+                            <label class="o_ft_field"><span class="o_ft_label">Reason</span>
+                                <textarea class="form-control" rows="2" name="reason" t-model="state.form.reason"/></label>
+
+                            <div class="o_ft_field">
+                                <span class="o_ft_label">Documents (optional)</span>
+                                <label class="o_ft_attach"><i class="fa fa-paperclip"/> Attach a file
+                                    <input type="file" multiple="multiple" accept=".pdf,.png,.jpg,.jpeg,.doc,.docx" t-on-change="addFiles"/></label>
+                                <small class="o_ft_soft d-block">PDF, JPG, PNG or Word. Up to 5 files, 10 MB in all.</small>
+                                <div t-foreach="state.form.documents" t-as="doc" t-key="doc_index" class="o_ft_doc">
+                                    <i class="fa fa-file-o"/><span t-out="doc.name"/>
+                                    <button type="button" class="btn btn-link btn-sm text-danger p-0" t-attf-aria-label="Remove {{doc.name}}" t-on-click="() => this.removeFile(doc)">Remove</button>
+                                </div>
+                            </div>
+
+                            <p class="o_ft_summary"><b t-out="type and type.name"/>: <t t-out="formSummary"/></p>
+                            <div class="o_ft_actions">
+                                <button type="submit" class="btn btn-primary btn-lg" t-att-disabled="state.busy or !type">
+                                    <t t-if="state.busy">Sending…</t><t t-else="">Submit request</t></button>
+                                <button t-if="state.form.id" type="button" class="btn btn-light btn-lg" t-on-click="resetForm">Don't change</button>
+                            </div>
+                        </t>
+                    </form>
+
+                    <div class="o_ft_side">
+                    <section class="o_ft_panel o_ft_holidays">
+                        <h2>Holidays</h2>
+                        <p t-if="!state.page.holidays.length" class="o_ft_soft">No holidays listed yet. HR adds them in the ERP.</p>
+                        <div t-foreach="holidayYears" t-as="group" t-key="group.year">
+                            <h3 class="o_ft_year" t-out="group.year"/>
+                            <div t-foreach="group.holidays" t-as="holiday" t-key="holiday.id" t-attf-class="o_ft_holiday {{ holiday.date_to &lt; state.page.today ? 'o_ft_past' : '' }}">
+                                <span t-out="holidayWhen(holiday)"/><b t-out="holiday.name"/>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="o_ft_panel">
+                        <h2>My requests</h2>
+                        <p t-if="!requests.length" class="o_ft_soft">No leave yet. Your requests appear here.</p>
+                        <article t-foreach="requests" t-as="leave" t-key="leave.id" class="o_ft_request" t-att-data-id="leave.id">
+                            <div class="o_ft_date"><b t-out="dayNumber(leave)"/><small t-out="monthName(leave)"/></div>
+                            <div class="o_ft_what">
+                                <b t-out="leave.type"/>
+                                <span class="o_ft_soft" t-if="leave.duration"> · <t t-out="amount(leave.duration, leave.duration_unit)"/></span>
+                                <p t-out="when(leave)"/>
+                                <p t-if="leave.waiting_for" class="o_ft_soft">Waiting for <t t-out="leave.waiting_for"/></p>
+                                <p t-if="leave.reason" class="o_ft_soft" t-out="leave.reason"/>
+                                <p t-if="leave.documents.length" class="o_ft_docs"><a t-foreach="leave.documents" t-as="doc" t-key="doc.id" t-attf-href="/web/content/{{doc.id}}?download=true"><i class="fa fa-paperclip"/> <t t-out="doc.name"/></a></p>
+                                <p t-if="leave.message" class="o_ft_bad" t-out="leave.message"/>
+                                <div class="o_ft_links">
+                                    <button t-if="leave.can_change" type="button" class="btn btn-link btn-sm p-0" t-att-disabled="state.busy" t-on-click="() => this.change(leave)">Change</button>
+                                    <button t-if="leave.can_cancel" type="button" class="btn btn-link btn-sm p-0 text-danger" t-att-disabled="state.busy" t-on-click="() => this.cancel(leave)">Cancel</button>
+                                </div>
+                            </div>
+                            <span t-attf-class="o_ft_state o_ft_state_{{leave.state}}" t-out="leave.state_label"/>
+                        </article>
+                        <button t-if="state.page.requests.length > 6" type="button" class="btn btn-link" t-on-click="() => (state.showAll = !state.showAll)">
+                            <t t-if="state.showAll">Show fewer</t><t t-else="">Show all <t t-out="state.page.requests.length"/></t></button>
+                    </section>
+                    </div>
+                </div>
+            </t>
+
+            <section t-elif="state.view === 'history'" class="o_ft_panel o_ft_team">
+                <h2>Team leave</h2>
+                <p class="o_ft_soft">Every request of the people you manage, newest first.</p>
+                <p t-if="!state.team" class="o_ft_soft">Loading…</p>
+                <t t-else="">
+                    <div class="o_ft_filters">
+                        <label class="o_ft_field"><span class="o_ft_label">Employee</span>
+                            <input type="search" class="form-control" placeholder="Search by name" t-att-value="state.teamSearch" t-on-input="(ev) => this.setTeamFilter('teamSearch', ev.target.value)"/></label>
+                        <label class="o_ft_field"><span class="o_ft_label">Year</span>
+                            <select class="form-control" t-on-change="(ev) => this.setTeamFilter('teamYear', ev.target.value)">
+                                <option value="" t-att-selected="!state.teamYear">All years</option>
+                                <option t-foreach="teamYears" t-as="year" t-key="year" t-att-value="year" t-att-selected="state.teamYear === year" t-out="year"/>
+                            </select></label>
+                        <label class="o_ft_field"><span class="o_ft_label">Status</span>
+                            <select class="form-control" t-on-change="(ev) => this.setTeamFilter('teamState', ev.target.value)">
+                                <option value="" t-att-selected="!state.teamState">All</option>
+                                <option value="pending" t-att-selected="state.teamState === 'pending'">Waiting</option>
+                                <option value="approved" t-att-selected="state.teamState === 'approved'">Approved</option>
+                                <option value="refused" t-att-selected="state.teamState === 'refused'">Refused</option>
+                                <option value="cancelled" t-att-selected="state.teamState === 'cancelled'">Cancelled</option>
+                            </select></label>
+                    </div>
+                    <p t-if="!teamFiltered.length" class="o_ft_soft mt-3">No leave found.</p>
+                    <article t-foreach="teamFiltered.slice(0, state.teamShown)" t-as="leave" t-key="leave.id" class="o_ft_request" t-att-data-id="leave.id">
+                        <div class="o_ft_date"><b t-out="dayNumber(leave)"/><small t-out="monthName(leave)"/></div>
+                        <div class="o_ft_what">
+                            <b t-out="leave.employee"/>
+                            <p><t t-out="leave.type"/><span class="o_ft_soft" t-if="leave.duration"> · <t t-out="amount(leave.duration, leave.duration_unit)"/></span></p>
+                            <p t-out="when(leave)"/>
+                            <p t-if="leave.waiting_for" class="o_ft_soft">Waiting for <t t-out="leave.waiting_for"/></p>
+                            <p t-if="leave.reason" class="o_ft_soft" t-out="leave.reason"/>
+                            <p t-if="leave.documents.length" class="o_ft_docs"><a t-foreach="leave.documents" t-as="doc" t-key="doc.id" t-attf-href="/web/content/{{doc.id}}?download=true"><i class="fa fa-paperclip"/> <t t-out="doc.name"/></a></p>
+                            <p t-if="leave.message" class="o_ft_bad" t-out="leave.message"/>
+                        </div>
+                        <span t-attf-class="o_ft_state o_ft_state_{{leave.state}}" t-out="leave.state_label"/>
+                    </article>
+                    <button t-if="teamFiltered.length > state.teamShown" type="button" class="btn btn-link" t-on-click="() => (state.teamShown += 50)">
+                        Show more (<t t-out="teamFiltered.length - state.teamShown"/> left)</button>
+                </t>
+            </section>
+
+            <section t-else="" class="o_ft_queue">
+                <p t-if="!state.page.approvals.length" class="o_ft_panel o_ft_soft">Nothing to approve. New requests appear here.</p>
+                <article t-foreach="state.page.approvals" t-as="leave" t-key="leave.id" class="o_ft_panel" t-att-data-id="leave.id">
+                    <div class="o_ft_person"><span class="o_ft_avatar" t-out="initials(leave.employee)"/><h3 t-out="leave.employee"/></div>
+                    <p><b t-out="leave.type"/> · <t t-out="amount(leave.duration, leave.duration_unit)"/></p>
+                    <p t-out="when(leave)"/>
+                    <blockquote t-if="leave.reason" t-out="leave.reason"/>
+                    <p t-if="leave.documents.length" class="o_ft_docs"><a t-foreach="leave.documents" t-as="doc" t-key="doc.id" t-attf-href="/web/content/{{doc.id}}?download=true"><i class="fa fa-paperclip"/> <t t-out="doc.name"/></a></p>
+                    <t t-if="state.refusing === leave.id">
+                        <label class="o_ft_field"><span class="o_ft_label">Reason for refusing (the employee sees this)</span>
+                            <textarea class="form-control" rows="2" t-model="state.reason"/></label>
+                        <div class="o_ft_actions">
+                            <button type="button" class="btn btn-danger" t-att-disabled="state.busy or !state.reason.trim()" t-on-click="() => this.decide(leave, 'refuse')">Refuse request</button>
+                            <button type="button" class="btn btn-light" t-on-click="() => (state.refusing = null)">Back</button>
+                        </div>
+                    </t>
+                    <div t-else="" class="o_ft_actions">
+                        <button type="button" class="btn btn-success" t-att-disabled="state.busy" t-on-click="() => this.decide(leave, 'approve')">Approve</button>
+                        <button type="button" class="btn btn-outline-danger" t-att-disabled="state.busy" t-on-click="() => this.startRefuse(leave)">Refuse</button>
+                    </div>
+                </article>
+            </section>
+        </div>
+    </div>
+</t>
+</templates>

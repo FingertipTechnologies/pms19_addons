@@ -1,0 +1,159 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <data noupdate="0">
+
+        <record id="mail_template_leave_submitted" model="mail.template">
+            <field name="name">Leave Request: Submitted (Manager &amp; HR)</field>
+            <field name="model_id" ref="ft_erp_integration.model_ft_erp_leave"/>
+            <field name="subject">Leave Request Submitted: {{ object.employee_id.name }} – {{ object.type_id.name }}</field>
+            <field name="email_from">Support Fingertip &lt;support@fingertipplus.com&gt;</field>
+            <field name="reply_to">{{ user.email_formatted or '' }}</field>
+            <field name="body_html" type="html">
+<div style="font-family: Arial, sans-serif; font-size: 14px; color: #333; max-width: 600px;">
+    <p>Hello,</p>
+    <p>A new leave request has been submitted by <strong><t t-out="object.employee_id.name"/></strong> and is waiting for approval.</p>
+    <table style="border-collapse: collapse; width: 100%; margin: 16px 0;">
+        <tr>
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7; width: 35%;"><strong>Employee</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="object.employee_id.name"/></td>
+        </tr>
+        <tr>
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Leave Type</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="object.type_id.name"/></td>
+        </tr>
+        <tr>
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Dates</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="object._leave_date_summary()"/></td>
+        </tr>
+        <tr t-if="object.duration">
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Duration</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="'%g %s' % (object.duration, object.duration_unit or '')"/></td>
+        </tr>
+        <tr t-if="object.reason">
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Reason</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="object.reason"/></td>
+        </tr>
+        <tr>
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Status</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="dict(object._fields['state']._description_selection(object.env)).get(object.state, object.state)"/></td>
+        </tr>
+    </table>
+    <p>
+        <a t-attf-href="{{ object.get_base_url() }}/odoo/my-leave"
+           style="display: inline-block; padding: 10px 18px; background-color: #714B67; color: #ffffff; text-decoration: none; border-radius: 4px;">
+            Review Leave Request
+        </a>
+    </p>
+</div>
+            </field>
+            <field name="auto_delete" eval="False"/>
+        </record>
+
+        <record id="mail_template_leave_approved" model="mail.template">
+            <field name="name">Leave Request: Approved</field>
+            <field name="model_id" ref="ft_erp_integration.model_ft_erp_leave"/>
+            <field name="subject">Leave Request Approved: {{ object.employee_id.name }} – {{ object.type_id.name }}</field>
+            <field name="email_from">Support Fingertip &lt;support@fingertipplus.com&gt;</field>
+            <field name="reply_to">{{ user.email_formatted or '' }}</field>
+            <field name="body_html" type="html">
+<div style="font-family: Arial, sans-serif; font-size: 14px; color: #333; max-width: 600px;">
+    <p>Hello,</p>
+    <p>
+        The leave request for <strong><t t-out="object.employee_id.name"/></strong> has been
+        <strong>approved</strong> by <strong><t t-out="ctx.get('approver_name') or user.name"/></strong>
+        <t t-if="ctx.get('approver_role')"> (<t t-out="ctx.get('approver_role')"/>)</t>.
+    </p>
+    <table style="border-collapse: collapse; width: 100%; margin: 16px 0;">
+        <tr>
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7; width: 35%;"><strong>Employee</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="object.employee_id.name"/></td>
+        </tr>
+        <tr>
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Leave Type</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="object.type_id.name"/></td>
+        </tr>
+        <tr>
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Dates</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="object._leave_date_summary()"/></td>
+        </tr>
+        <tr t-if="object.duration">
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Duration</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="'%g %s' % (object.duration, object.duration_unit or '')"/></td>
+        </tr>
+        <tr t-if="object.reason">
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Reason</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="object.reason"/></td>
+        </tr>
+        <tr>
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Status</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="dict(object._fields['state']._description_selection(object.env)).get(object.state, object.state)"/></td>
+        </tr>
+    </table>
+    <p>
+        <a t-attf-href="{{ object.get_base_url() }}/odoo/my-leave"
+           style="display: inline-block; padding: 10px 18px; background-color: #714B67; color: #ffffff; text-decoration: none; border-radius: 4px;">
+            View Leave Request
+        </a>
+    </p>
+</div>
+            </field>
+            <field name="auto_delete" eval="False"/>
+        </record>
+
+        <record id="mail_template_leave_refused" model="mail.template">
+            <field name="name">Leave Request: Refused</field>
+            <field name="model_id" ref="ft_erp_integration.model_ft_erp_leave"/>
+            <field name="subject">Leave Request Refused: {{ object.employee_id.name }} – {{ object.type_id.name }}</field>
+            <field name="email_from">Support Fingertip &lt;support@fingertipplus.com&gt;</field>
+            <field name="reply_to">{{ user.email_formatted or '' }}</field>
+            <field name="body_html" type="html">
+<div style="font-family: Arial, sans-serif; font-size: 14px; color: #333; max-width: 600px;">
+    <p>Hello,</p>
+    <p>
+        The leave request for <strong><t t-out="object.employee_id.name"/></strong> has been
+        <strong>refused</strong> by <strong><t t-out="ctx.get('approver_name') or user.name"/></strong>
+        <t t-if="ctx.get('approver_role')"> (<t t-out="ctx.get('approver_role')"/>)</t>.
+    </p>
+    <table style="border-collapse: collapse; width: 100%; margin: 16px 0;">
+        <tr>
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7; width: 35%;"><strong>Employee</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="object.employee_id.name"/></td>
+        </tr>
+        <tr>
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Leave Type</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="object.type_id.name"/></td>
+        </tr>
+        <tr>
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Dates</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="object._leave_date_summary()"/></td>
+        </tr>
+        <tr t-if="object.duration">
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Duration</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="'%g %s' % (object.duration, object.duration_unit or '')"/></td>
+        </tr>
+        <tr t-if="object.reason">
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Reason</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="object.reason"/></td>
+        </tr>
+        <tr t-if="ctx.get('refusal_reason')">
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Refusal Reason</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="ctx.get('refusal_reason')"/></td>
+        </tr>
+        <tr>
+            <td style="padding: 8px 12px; border: 1px solid #ddd; background: #f7f7f7;"><strong>Status</strong></td>
+            <td style="padding: 8px 12px; border: 1px solid #ddd;"><t t-out="dict(object._fields['state']._description_selection(object.env)).get(object.state, object.state)"/></td>
+        </tr>
+    </table>
+    <p>
+        <a t-attf-href="{{ object.get_base_url() }}/odoo/my-leave"
+           style="display: inline-block; padding: 10px 18px; background-color: #714B67; color: #ffffff; text-decoration: none; border-radius: 4px;">
+            View Leave Request
+        </a>
+    </p>
+</div>
+            </field>
+            <field name="auto_delete" eval="False"/>
+        </record>
+
+    </data>
+</odoo>
