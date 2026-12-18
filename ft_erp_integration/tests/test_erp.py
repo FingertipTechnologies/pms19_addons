@@ -207,3 +207,12 @@ class TestErp(TransactionCase):
     def test_balances_menu(self):
         action = self.env.ref('ft_erp_integration.server_my_balances').with_user(self.user).run()
         self.assertEqual(action['res_model'], 'ft.erp.leave.balance')
+
+    def test_used_unlimited(self):
+        self.answers['leave_info'] = {'types': [
+            {**self.answers['leave_info']['types'][0]},
+            {'id': 99906, 'name': 'LOP', 'unit': 'half_day', 'limited': False, 'balance_unit': 'days',
+             'total': 0, 'balance': 0, 'available': 0, 'pending_days': 0, 'used': 2.5}]}
+        self.env['ft.erp.leave.balance']._refresh(self.employee)
+        used = {b.type_id.name: b.used for b in self.env['ft.erp.leave.balance'].search([('employee_id', '=', self.employee.id)])}
+        self.assertEqual(used, {'Casual': 2, 'LOP': 2.5}, 'limited: entitled - balance; unlimited: what the ERP counted')

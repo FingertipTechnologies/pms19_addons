@@ -1,6 +1,6 @@
 {
     'name': 'ERP Integration',
-    'version': '19.0.1.8.0',
+    'version': '19.0.1.9.0',
     'category': 'Human Resources',
     'summary': 'Employees and time off with Odoo Enterprise',
     'author': 'Fingertipplus Technologies',

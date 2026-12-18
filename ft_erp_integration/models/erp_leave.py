@@ -53,13 +53,14 @@ class ErpLeaveBalance(models.Model):
     total = fields.Float(string='Entitled', readonly=True)
     balance = fields.Float(readonly=True)
     used = fields.Float(compute='_compute_used')
+    taken = fields.Float(readonly=True)  # from the ERP: unlimited types' approved days this calendar year
     pending = fields.Float(string='Pending Requests', readonly=True)
     available = fields.Float(string='Available After Pending', readonly=True)
 
-    @api.depends('total', 'balance')
+    @api.depends('limited', 'total', 'balance', 'taken')
     def _compute_used(self):
         for row in self:
-            row.used = row.total - row.balance
+            row.used = row.total - row.balance if row.limited else row.taken
 
     @api.model
     def _refresh(self, employee):
@@ -75,7 +76,7 @@ class ErpLeaveBalance(models.Model):
                 leave_type = Type.create({**vals, 'erp_id': info['id']})
             me.create({'employee_id': employee.id, 'type_id': leave_type.id, 'limited': info['limited'],
                        'unit': info['balance_unit'], 'total': info['total'], 'balance': info['balance'],
-                       'pending': info['pending_days'], 'available': info['available']})
+                       'pending': info['pending_days'], 'available': info['available'], 'taken': info.get('used', 0)})
         if 'holidays' in data:
             # the ERP's public holidays of this year and next, for the company
             Holiday = self.env['ft.erp.holiday'].sudo()

@@ -145,7 +145,7 @@
                 <field name="employee_name"/>
                 <field name="type_id" options="{'no_open': True}"/>
                 <field name="total" invisible="not limited"/>
-                <field name="used" invisible="not limited"/>
+                <field name="used"/>
                 <field name="balance" invisible="not limited"/>
                 <field name="pending"/>
                 <field name="available" invisible="not limited"/>
