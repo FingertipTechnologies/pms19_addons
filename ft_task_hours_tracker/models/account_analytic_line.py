@@ -1,4 +1,5 @@
 import logging
+from datetime import timedelta
 
 from odoo import models, fields, api, _
 from odoo.exceptions import UserError
@@ -234,6 +235,100 @@ class AccountAnalyticLine(models.Model):
         raise UserError(_(
             'Move the task to the "Working" stage before logging time.'
         ))
+
+    def _ft_timesheet_cutoff_days(self):
+        raw = self.env['ir.config_parameter'].sudo().get_param(
+            'ft_task_hours_tracker.timesheet_cutoff_days', '3'
+        )
+        try:
+            return max(int(raw), 0)
+        except (TypeError, ValueError):
+            return 3
+
+    def _ft_public_holiday_dates(self, start_date, end_date):
+        """Return set of local calendar dates covered by global Odoo holidays."""
+        Leave = self.env['resource.calendar.leaves'].sudo()
+        leaves = Leave.search([
+            ('resource_id', '=', False),
+            ('date_to', '>=', fields.Datetime.to_datetime(start_date)),
+            ('date_from', '<=', fields.Datetime.to_datetime(end_date + timedelta(days=1))),
+        ])
+        holidays = set()
+        for leave in leaves:
+            d_from = fields.Datetime.context_timestamp(self, leave.date_from).date()
+            d_to = fields.Datetime.context_timestamp(self, leave.date_to).date()
+            day = max(d_from, start_date)
+            last = min(d_to, end_date)
+            while day <= last:
+                holidays.add(day)
+                day += timedelta(days=1)
+        return holidays
+
+    def _ft_working_days_ago(self, days):
+        """Return the date that is ``days`` working days before today.
+
+        Excludes Saturday, Sunday, and global public holidays in
+        ``resource.calendar.leaves``.
+        """
+        today = fields.Date.context_today(self)
+        if days <= 0:
+            return today
+        lookback = today - timedelta(days=max(days * 4, 30))
+        holidays = self._ft_public_holiday_dates(lookback, today)
+        counted = 0
+        cursor = today
+        while counted < days:
+            cursor -= timedelta(days=1)
+            if cursor.weekday() >= 5 or cursor in holidays:
+                continue
+            counted += 1
+        return cursor
+
+    def _ft_check_timesheet_cutoff(self, task, entry_date, line=None):
+        """Enforce past-dated timesheet cutoff.
+
+        - Admin / HR (hr.group_hr_user, base.group_system) and superuser bypass.
+        - A task opened by HR/Admin as LateEntry allows a constant 24h window.
+        - A rejected timesheet can be edited for N calendar days from ft_approved_on.
+        - Otherwise, entry_date must be within the last N working days.
+        """
+        user = self.env.user
+        if (self.env.su
+                or user.has_group('hr.group_hr_user')
+                or user.has_group('base.group_system')):
+            return
+        if not entry_date:
+            return
+        if task and task.sudo()._ft_is_late_entry_active():
+            return
+        days = self._ft_timesheet_cutoff_days()
+        if (line is not None
+                and getattr(line, 'ft_approval_state', False) == 'rejected'
+                and getattr(line, 'ft_approved_on', False)):
+            if fields.Datetime.now() <= line.ft_approved_on + timedelta(days=days):
+                return
+            raise UserError(_(
+                'This rejected timesheet can no longer be edited (the %s-day window '
+                'after rejection has passed).\n\n'
+                'Select the task in the Tasks list and click "OpenTime" to request '
+                'HR approval.',
+                days,
+            ))
+        cutoff = self._ft_working_days_ago(days)
+        if entry_date < cutoff:
+            if days == 0:
+                raise UserError(_(
+                    'Timesheet entries are allowed only for today (Same Day).\n\n'
+                    'Select the task in the Tasks list and click "OpenTime" to request '
+                    'HR approval.'
+                ))
+            raise UserError(_(
+                'Timesheet entries older than %s working days are locked (earliest '
+                'allowed date: %s).\n\n'
+                'Select the task in the Tasks list and click "OpenTime" to request '
+                'HR approval.',
+                days, cutoff,
+            ))
 
     def _ft_check_task_required(self, project, task_id):
         """Refuse project time that is not booked against a task.
@@ -521,6 +616,8 @@ class AccountAnalyticLine(models.Model):
                 task = self.env['project.task'].browse(vals['task_id'])
                 self._ft_check_task_not_completed(task)
                 self._ft_check_task_not_planned(task)
+                entry_date = fields.Date.to_date(vals.get('date') or fields.Date.context_today(self))
+                self._ft_check_timesheet_cutoff(task, entry_date)
                 # After the completed-task check, before the project/billable
                 # filters below: both rules apply to every project.
                 employee = self._ft_vals_employee(vals)
@@ -589,6 +686,14 @@ class AccountAnalyticLine(models.Model):
                     self.env['project.task'].browse(vals['task_id'])
                     if 'task_id' in vals else line.task_id
                 )
+                if target_task or line.project_id or vals.get('project_id'):
+                    new_date = (
+                        fields.Date.to_date(vals['date'])
+                        if 'date' in vals and vals['date'] else line.date
+                    )
+                    self._ft_check_timesheet_cutoff(target_task, line.date, line=line)
+                    if new_date != line.date:
+                        self._ft_check_timesheet_cutoff(target_task, new_date, line=line)
                 target_employee = (
                     self.env['hr.employee'].browse(vals['employee_id'])
                     if 'employee_id' in vals else line.employee_id

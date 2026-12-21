@@ -265,6 +265,14 @@ class InheritProjectProject(models.Model):
              'a task offers only what is listed here.',
     )
 
+    ft_last_stage_change_date = fields.Date(
+        string='Last Stage Change Date',
+        copy=False,
+        readonly=True,
+        help="Date on which this project's stage was last changed. "
+             "Only one stage movement is allowed per project per day.",
+    )
+
     def _ft_task_source(self):
         """The Task Source a task created in this project should carry.
 
@@ -911,13 +919,31 @@ class InheritProjectProject(models.Model):
         # stage_id — the Kanban status bar — never on task stages, and never on
         # `status` (the legacy selection). Skipped under sudo so migrations and
         # server actions are not tripped by data that predates the rule.
+        today = fields.Date.context_today(self)
+        before_stage = {}
         if 'stage_id' in vals and vals['stage_id'] and not self.env.su:
+            for project in self:
+                if (project.stage_id.id != vals['stage_id']
+                        and project.ft_last_stage_change_date == today):
+                    raise UserError(_(
+                        "Only one stage movement is allowed per day for project '%s'. "
+                        "This project's stage was already changed today.",
+                        project.name,
+                    ))
+                before_stage[project.id] = project.stage_id.id
             target_stage = self.env['project.project.stage'].browse(vals['stage_id']).exists()
             if target_stage:
                 self._ft_check_stage_entry_dates(target_stage, vals)
         # A required date, once filled in, may not be emptied again.
         self._ft_check_cleared_dates(vals)
-        return super().write(vals)
+        res = super().write(vals)
+        if before_stage:
+            changed = self.filtered(
+                lambda p: p.id in before_stage and before_stage[p.id] != p.stage_id.id
+            )
+            if changed:
+                super(InheritProjectProject, changed).write({'ft_last_stage_change_date': today})
+        return res
 
     def action_view_timesheets(self):
         self.ensure_one()

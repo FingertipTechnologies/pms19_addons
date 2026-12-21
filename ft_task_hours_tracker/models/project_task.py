@@ -4,6 +4,7 @@ import re
 from datetime import datetime, time, timedelta
 
 import pytz
+from markupsafe import Markup
 
 from odoo import models, fields, api, _
 from odoo.fields import Domain
@@ -225,6 +226,41 @@ class ProjectTask(models.Model):
              'it is reopened it stays open and timesheets can be logged on '
              'it.',
     )
+    ft_time_entry_status = fields.Selection(
+        [
+            ('on_time', 'OnTime'),
+            ('open_request', 'OpenRequest'),
+            ('late_entry', 'LateEntry'),
+        ],
+        string='TimeEntry Status',
+        default='on_time',
+        copy=False,
+        tracking=True,
+        help='OnTime: normal working-day cutoff applies. '
+             'OpenRequest: user requested HR to reopen timesheet entry. '
+             'LateEntry: opened by HR/Admin for a constant 24-hour calendar window.',
+    )
+    ft_late_entry_dt = fields.Datetime(
+        string='Late Entry Date/Time',
+        copy=False,
+        readonly=True,
+        help='Timestamp when HR/Admin approved OpenTime. Users have 24 calendar hours from this time.',
+    )
+    ft_open_time_requested_by_id = fields.Many2one(
+        'res.users',
+        string='OpenTime Requested By',
+        copy=False,
+        readonly=True,
+    )
+    ft_can_approve_open_time = fields.Boolean(
+        compute='_compute_ft_can_approve_open_time',
+    )
+
+    @api.depends_context('uid')
+    def _compute_ft_can_approve_open_time(self):
+        can_approve = self._ft_is_hr_or_admin()
+        for task in self:
+            task.ft_can_approve_open_time = can_approve
 
     @api.model
     def _ft_job_bucket(self, job):
@@ -546,3 +582,139 @@ class ProjectTask(models.Model):
             len(task_ids), counts['done'], counts['skipped'],
             counts['failed'], len(pending))
         return counts
+
+    # ------------------------------------------------------------------
+    # Timesheet OpenTime workflow (OnTime -> OpenRequest -> LateEntry)
+    # ------------------------------------------------------------------
+    def _ft_is_hr_or_admin(self):
+        user = self.env.user
+        return bool(
+            self.env.su
+            or user.has_group('hr.group_hr_user')
+            or user.has_group('base.group_system')
+        )
+
+    def _ft_is_late_entry_active(self):
+        self.ensure_one()
+        return bool(
+            self.ft_time_entry_status == 'late_entry'
+            and self.ft_late_entry_dt
+            and fields.Datetime.now() <= self.ft_late_entry_dt + timedelta(hours=24)
+        )
+
+    def _notify_get_recipients(self, message, msg_vals=False, **kwargs):
+        recipients = super()._notify_get_recipients(
+            message, msg_vals=msg_vals, **kwargs
+        )
+        if self.env.context.get('ft_open_time_force_inbox'):
+            for data in recipients:
+                if data.get('uid') and not data.get('ushare') and data.get('notif') == 'email':
+                    data['notif'] = 'inbox'
+        return recipients
+
+    def _ft_hr_admin_users(self):
+        hr_group = self.env.ref('hr.group_hr_user', raise_if_not_found=False)
+        admin_group = self.env.ref('base.group_system', raise_if_not_found=False)
+        group_ids = [g.id for g in (hr_group, admin_group) if g]
+        if not group_ids:
+            return self.env['res.users']
+        users = self.env['res.users'].sudo().search([
+            ('active', '=', True),
+            ('share', '=', False),
+            ('all_group_ids', 'in', group_ids),
+        ])
+        root_user = self.env.ref('base.user_root', raise_if_not_found=False)
+        if root_user:
+            users -= root_user
+        return users
+
+    def action_open_time(self):
+        """Single OpenTime button for the task list view.
+
+        - HR (hr.group_hr_user) / Admin (base.group_system): sets
+          ft_time_entry_status='late_entry' and stamps ft_late_entry_dt=now
+          (constant 24-hour calendar window).
+        - Regular users: sets ft_time_entry_status='open_request' and notifies
+          HR/Admin via Discuss Inbox.
+        """
+        if not self:
+            return
+        now = fields.Datetime.now()
+        if self._ft_is_hr_or_admin():
+            self.sudo().write({
+                'ft_time_entry_status': 'late_entry',
+                'ft_late_entry_dt': now,
+            })
+            for task in self:
+                notify_users = (
+                    (task.ft_open_time_requested_by_id or task.user_ids) - self.env.user
+                ).filtered(lambda u: u.active and not u.share and u.partner_id)
+                if not notify_users:
+                    continue
+                body = Markup(
+                    '<p>Your <b>OpenTime</b> request for task <b>%s</b> (%s) has been approved by '
+                    '<b>%s</b>. You can enter the timesheet now (valid for 24 hours).</p>'
+                ) % (
+                    task.name or '',
+                    task.project_id.display_name or '',
+                    self.env.user.name or '',
+                )
+                task.with_context(
+                    ft_open_time_force_inbox=True,
+                    mail_post_autofollow=False,
+                ).sudo().message_post(
+                    body=body,
+                    author_id=self.env.user.partner_id.id,
+                    partner_ids=notify_users.partner_id.ids,
+                    message_type='comment',
+                    subtype_xmlid='mail.mt_comment',
+                    notify_skip_followers=True,
+                )
+            return {
+                'type': 'ir.actions.client',
+                'tag': 'display_notification',
+                'params': {
+                    'title': _('OpenTime Approved'),
+                    'message': _('Selected task(s) opened as LateEntry for 24 hours.'),
+                    'type': 'success',
+                    'sticky': False,
+                    'next': {'type': 'ir.actions.client', 'tag': 'soft_reload'},
+                },
+            }
+        self.sudo().write({
+            'ft_time_entry_status': 'open_request',
+            'ft_open_time_requested_by_id': self.env.user.id,
+        })
+        recipients = (self._ft_hr_admin_users() - self.env.user).filtered('partner_id')
+        if recipients:
+            partner_ids = recipients.partner_id.ids
+            for task in self:
+                body = Markup(
+                    '<p><b>OpenTime requested</b> by <b>%s</b> for task <b>%s</b> (%s).</p>'
+                ) % (
+                    self.env.user.name or '',
+                    task.name or '',
+                    task.project_id.display_name or '',
+                )
+                task.with_context(
+                    ft_open_time_force_inbox=True,
+                    mail_post_autofollow=False,
+                ).sudo().message_post(
+                    body=body,
+                    author_id=self.env.user.partner_id.id,
+                    partner_ids=partner_ids,
+                    message_type='comment',
+                    subtype_xmlid='mail.mt_comment',
+                    notify_skip_followers=True,
+                )
+        return {
+            'type': 'ir.actions.client',
+            'tag': 'display_notification',
+            'params': {
+                'title': _('OpenTime Requested'),
+                'message': _('TimeEntry Status changed to OpenRequest and HR has been notified.'),
+                'type': 'info',
+                'sticky': False,
+                'next': {'type': 'ir.actions.client', 'tag': 'soft_reload'},
+            },
+        }

@@ -16,6 +16,10 @@
                              help="Time of day, in the company time zone, at which the daily e-mails go out. The schedule of the cron follows the main company.">
                         <field name="daily_report_send_hour" widget="float_time"/>
                     </setting>
+                    <setting id="daily_report_milestone_upcoming_days" string="Upcoming Payment Milestones (Days)"
+                             help="Lookahead window (in days) for upcoming Invoice Raised / Part Paid payment milestones in the Payment Milestones report.">
+                        <field name="daily_report_milestone_upcoming_days"/>
+                    </setting>
                 </block>
             </xpath>
         </field>

@@ -28,6 +28,18 @@
                             </div>
                         </div>
                     </div>
+                    <div class="o_setting_box">
+                        <div class="o_setting_left_pane"/>
+                        <div class="o_setting_right_pane">
+                            <label for="ft_timesheet_cutoff_days"/>
+                            <div class="text-muted">
+                                Working days allowed for past-dated timesheet entry (excluding weekends and holidays). HR OpenTime always grants 24 hours.
+                            </div>
+                            <div class="mt8">
+                                <field name="ft_timesheet_cutoff_days"/>
+                            </div>
+                        </div>
+                    </div>
                 </xpath>
 
             </field>

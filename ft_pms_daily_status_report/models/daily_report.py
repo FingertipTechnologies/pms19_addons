@@ -26,10 +26,14 @@ REPORT_TYPES = [
     ('marketing', 'Marketing Insights'),
     ('resource_plan', 'Resource Plan Analysis'),
     ('timesheet', 'Timesheet Report'),
+    ('payment_milestone', 'Payment Milestones (Upcoming & Overdue)'),
 ]
 # Always in CC of every daily e-mail, whatever the recipient configuration.
 MANDATORY_CC = ('shebin@fingertipplus.com', 'rashidha@fingertipplus.com',
                 'finance@fingertipplus.com')
+REPORT_MANDATORY_CC = {
+    'payment_milestone': ('naveen.kumar@fingertipplus.com',),
+}
 CONFIG_MODEL = 'ft.pms.daily.report.config'
 BUG_FIX_RED_PCT = 10      # Bug fix % above this is highlighted
 UTILISATION_MONTHS = 6    # current month to date + the five before it
@@ -633,7 +637,8 @@ class FtPmsDailyReport(models.AbstractModel):
                if e.strip()]
         # the mandatory CC is in every report, once
         known = ' '.join(to + cc).lower()
-        cc += [e for e in MANDATORY_CC if e.lower() not in known]
+        extra_mandatory = MANDATORY_CC + REPORT_MANDATORY_CC.get(config.report_type, ())
+        cc += [e for e in extra_mandatory if e.lower() not in known]
         return to, list(dict.fromkeys(cc))
 
     # ------------------------------------------------------------------
@@ -805,7 +810,6 @@ class FtPmsDailyReport(models.AbstractModel):
         if old_mail and old_mail.state == 'exception':
             old_mail.cancel()
         log.attachment_ids.sudo().unlink()
-        attachments = self._pdf_attachment(payload, log)
         mail = self.env['mail.mail'].sudo().create({
             'subject': self._subject(payload),
             'body_html': self._render_body(payload),
@@ -817,7 +821,6 @@ class FtPmsDailyReport(models.AbstractModel):
             'model': LOG_MODEL,
             'res_id': log.id,
             'auto_delete': False,
-            'attachment_ids': [Command.set(attachments.ids)],
         })
         log.write({
             'mail_id': mail.id,
@@ -934,3 +937,112 @@ class FtPmsDailyReport(models.AbstractModel):
         logs = self.send_daily_reports()
         _logger.info("Daily status report: %s e-mail(s) processed.", len(logs))
         return True
+
+    # ------------------------------------------------------------------
+    # Payment Milestones (Upcoming & Overdue)
+    # ------------------------------------------------------------------
+    @api.model
+    def _build_payment_milestone(self, report_date, company, limit):
+        cell = self._cell
+        raw_days = self.env['ir.config_parameter'].sudo().get_param(
+            'ft_pms_daily_status_report.milestone_upcoming_days', '30'
+        )
+        try:
+            upcoming_days = max(int(raw_days), 1)
+        except (TypeError, ValueError):
+            upcoming_days = 30
+        horizon = report_date + timedelta(days=upcoming_days)
+        Milestone = self.env['project.custom.milestone'].sudo().with_context(active_test=False)
+        milestones = Milestone.search([
+            ('due_date', '!=', False),
+            ('status', 'in', ('invoice_raised', 'partially_paid')),
+            ('due_date', '<=', horizon),
+        ], order='due_date asc, id asc')
+
+        status_labels = dict(
+            Milestone._fields['status']._description_selection(self.env)
+        )
+        type_labels = dict(
+            self.env['project.project']._fields['ft_project_type']._description_selection(self.env)
+        )
+
+        def fmt_amt(val):
+            return '{:,.2f}'.format(val or 0.0)
+
+        def build_rows(recs, overdue=False):
+            rows = []
+            tot_amt = tot_paid = tot_pending = 0.0
+            for m in recs:
+                proj = m.project_id
+                amt = m.amount or 0.0
+                paid = m.paid_amount or 0.0
+                pending = amt - paid
+                tot_amt += amt
+                tot_paid += paid
+                tot_pending += pending
+                days = (report_date - m.due_date).days if overdue else (m.due_date - report_date).days
+                rows.append([
+                    cell(proj.name or '—'),
+                    cell(type_labels.get(proj.ft_project_type, proj.ft_project_type or '—')),
+                    cell(proj.user_id.name or '—'),
+                    cell(m.name or '—'),
+                    cell(status_labels.get(m.status, m.status or '—')),
+                    cell(format_date(self.env, m.due_date), red=overdue),
+                    cell(days, red=overdue, num=True),
+                    cell(fmt_amt(amt), num=True),
+                    cell(fmt_amt(paid), num=True),
+                    cell(fmt_amt(pending), red=overdue, num=True),
+                ])
+            total = [
+                cell(_("Total")), cell(''), cell(''), cell(''), cell(''), cell(''), cell(''),
+                cell(fmt_amt(tot_amt), num=True),
+                cell(fmt_amt(tot_paid), num=True),
+                cell(fmt_amt(tot_pending), num=True),
+            ] if rows else None
+            return rows, total
+
+        overdue_recs = milestones.filtered(lambda m: m.due_date < report_date)
+        upcoming_recs = milestones.filtered(lambda m: report_date <= m.due_date <= horizon)
+
+        overdue_rows, overdue_total = build_rows(overdue_recs, overdue=True)
+        upcoming_rows, upcoming_total = build_rows(upcoming_recs, overdue=False)
+
+        overdue_headers = [
+            _("Project"), _("Project Type"), _("PM"), _("Milestone"), _("Status"),
+            _("Due Date"), _("Days Overdue"), _("Amount"), _("Paid Amount"), _("Pending Amount"),
+        ]
+        upcoming_headers = [
+            _("Project"), _("Project Type"), _("PM"), _("Milestone"), _("Status"),
+            _("Due Date"), _("Days Remaining"), _("Amount"), _("Paid Amount"), _("Pending Amount"),
+        ]
+
+        sections = [
+            self._section(
+                'pm_overdue',
+                _("Overdue Payment Milestones (%s)") % len(overdue_recs),
+                overdue_headers,
+                overdue_rows,
+                note=_("Invoice Raised / Part Paid milestones with Due Date before %s (all projects).")
+                % format_date(self.env, report_date),
+                total=overdue_total,
+                row_red=[True] * len(overdue_rows),
+            ),
+            self._section(
+                'pm_upcoming',
+                _("Upcoming Payment Milestones – Next %s Days (%s)") % (upcoming_days, len(upcoming_recs)),
+                upcoming_headers,
+                upcoming_rows,
+                note=_("Invoice Raised / Part Paid milestones due from %s through %s (all projects).")
+                % (format_date(self.env, report_date), format_date(self.env, horizon)),
+                total=upcoming_total,
+            ),
+        ]
+        intro = _(
+            "Payment milestones in Invoice Raised / Part Paid status across all projects: "
+            "%s overdue and %s upcoming in the next %s days.",
+            len(overdue_recs), len(upcoming_recs), upcoming_days,
+        )
+        return self._payload(
+            'payment_milestone', report_date, intro, sections, limit,
+            cc_users=self._internal(milestones.project_id.user_id),
+        )

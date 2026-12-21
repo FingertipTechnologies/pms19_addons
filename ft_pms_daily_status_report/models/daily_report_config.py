@@ -15,6 +15,7 @@ DEFAULT_ROLES = {
     'marketing': ((), ('marketing',)),
     'resource_plan': (('pm', 'tl'), ()),
     'timesheet': (('pm', 'tl'), ()),
+    'payment_milestone': (('pm',), ('finance', 'accounts')),
 }
 # People always in CC of a report besides its job roles: users whose name
 # starts with one of these (editable afterwards under "CC Users").
@@ -27,6 +28,10 @@ EXCLUDED_CC_GROUPS = {
         'qa_testapp.group_qa_bug_only',
         'qa_testapp.group_qa_external_developer',
     ),
+}
+# Specific user emails excluded from CC for a given report type.
+EXCLUDED_CC_EMAILS = {
+    'payment_milestone': {'nisarga@fingertipplus.com'},
 }
 
 
@@ -90,8 +95,12 @@ class FtPmsDailyReportConfig(models.Model):
     def _filter_cc_users(self, users):
         self.ensure_one()
         excluded_groups = self._excluded_cc_groups()
+        excluded_emails = EXCLUDED_CC_EMAILS.get(self.report_type, set())
         return users.sudo().filtered(
-            lambda u: u.active and not u.share and not (excluded_groups & u.all_group_ids)
+            lambda u: u.active and not u.share
+            and not (excluded_groups & u.all_group_ids)
+            and (u.email or '').strip().lower() not in excluded_emails
+            and (u.login or '').strip().lower() not in excluded_emails
         )
 
     def _cc_users(self):

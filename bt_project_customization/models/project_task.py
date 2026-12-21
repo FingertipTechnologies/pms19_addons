@@ -424,6 +424,86 @@ class ProjectTask(models.Model):
                 and self.module_id not in self.project_id.module_ids):
             self.module_id = False
 
+    @api.model
+    def _ft_resolve_import_project(self, fields, row):
+        """Resolve the project.project record referenced by an import row."""
+        Project = self.env['project.project'].sudo()
+        for col, kind in (('project_id/.id', 'db'), ('project_id/id', 'xml'), ('project_id', 'name')):
+            if col not in fields:
+                continue
+            value = (row[fields.index(col)] or '').strip() if fields.index(col) < len(row) else ''
+            if not value:
+                continue
+            if kind == 'db':
+                try:
+                    project = Project.browse(int(value)).exists()
+                    if project:
+                        return project
+                except (TypeError, ValueError):
+                    pass
+            elif kind == 'xml':
+                project = self.env.ref(value, raise_if_not_found=False)
+                if project and project._name == 'project.project':
+                    return project.sudo()
+            else:
+                project = Project.search([('name', '=ilike', value)], limit=1)
+                if project:
+                    return project
+        return Project.browse()
+
+    @api.model
+    def load(self, fields, data):
+        """Prefer cus.module linked to the row's project during CSV/Excel import.
+
+        If the project is not linked to any matching module, fall back to an
+        unlinked module with the same name, then any matching module.
+        """
+        fields = list(fields)
+        data = [list(row) for row in data]
+        if 'module_id' in fields and 'module_id/.id' not in fields:
+            mod_idx = fields.index('module_id')
+            Module = self.env['cus.module'].sudo()
+            errors = []
+            for row_idx, row in enumerate(data):
+                if mod_idx >= len(row):
+                    continue
+                mod_name = (row[mod_idx] or '').strip()
+                if not mod_name:
+                    continue
+                project = self._ft_resolve_import_project(fields, row)
+                module = Module.browse()
+                if project:
+                    module = Module.search([
+                        ('name', '=ilike', mod_name),
+                        ('project_ids', 'in', [project.id]),
+                    ], limit=1)
+                if not module:
+                    module = Module.search([
+                        ('name', '=ilike', mod_name),
+                        ('project_ids', '=', False),
+                    ], limit=1)
+                if not module:
+                    module = Module.search([('name', '=ilike', mod_name)], limit=1)
+                if module:
+                    row[mod_idx] = str(module.id)
+                else:
+                    errors.append({
+                        'type': 'error',
+                        'rows': {'from': row_idx, 'to': row_idx},
+                        'record': row_idx,
+                        'field': 'module_id',
+                        'field_name': _('Module'),
+                        'field_path': ['module_id'],
+                        'message': _(
+                            "No matching record found for name '%s' in field 'Module'.",
+                            mod_name,
+                        ),
+                    })
+            if errors:
+                return {'ids': False, 'messages': errors, 'nextrow': False}
+            fields[mod_idx] = 'module_id/.id'
+        return super().load(fields, data)
+
     source_ticket_id = fields.Many2one(
         'ft.helpdesk.ticket',
         string='Customer Ticket',
@@ -507,7 +587,17 @@ class ProjectTask(models.Model):
         if born_done:
             born_done.sudo().write({'state': '1_done'})
         tasks._ft_stamp_born_stage(final_ids)
+        tasks._ft_sync_module_to_project()
         return tasks
+
+    def _ft_sync_module_to_project(self):
+        """Auto-map each task's module onto its project's module_ids."""
+        for task in self:
+            if (task.project_id and task.module_id
+                    and task.module_id not in task.project_id.module_ids):
+                task.project_id.sudo().write({
+                    'module_ids': [fields.Command.link(task.module_id.id)],
+                })
 
     def _ft_stamp_born_stage(self, final_ids):
         """Stage audit for tasks CREATED directly in Working/Completed.
@@ -769,6 +859,8 @@ class ProjectTask(models.Model):
                 'ft_reopened_date': now,
             })
         self._ft_validate_written(vals)
+        if 'project_id' in vals or 'module_id' in vals:
+            self._ft_sync_module_to_project()
         return res
 
     # ------------------------------------------------------------------
