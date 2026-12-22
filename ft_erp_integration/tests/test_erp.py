@@ -216,3 +216,19 @@ class TestErp(TransactionCase):
         self.env['ft.erp.leave.balance']._refresh(self.employee)
         used = {b.type_id.name: b.used for b in self.env['ft.erp.leave.balance'].search([('employee_id', '=', self.employee.id)])}
         self.assertEqual(used, {'Casual': 2, 'LOP': 2.5}, 'limited: entitled - balance; unlimited: what the ERP counted')
+
+    def test_payslip(self):
+        self.answers['payslip_list'] = {'payslips': [{'id': 4, 'name': 'Dec', 'date_from': '2026-12-01', 'date_to': '2026-12-31'}]}
+        action = self.env.ref('ft_erp_integration.server_my_payslips').with_user(self.user).run()
+        self.assertEqual(action['res_model'], 'ft.erp.payslip', 'an ordinary employee may open the menu')
+        Slip = self.env['ft.erp.payslip']
+        Slip.with_user(self.user).action_my_payslips()
+        self.assertEqual(self.calls[-1][1]['employee_code'], 'ZE1')
+        self.assertEqual(len(Slip.with_user(self.user).search([])), 1)
+        self.assertFalse(Slip.with_user(self.boss).search([('user_id', '=', self.user.id)]))
+        slip = Slip.with_user(self.user).search([])
+        self.assertEqual((slip.action_download()['url'], slip.action_preview()['url']),
+                         ('/ft_erp/payslip/4', '/ft_erp/payslip/4?preview=1'))
+        self.answers['payslip_list'] = {'payslips': []}
+        Slip.with_user(self.user).action_my_payslips()
+        self.assertFalse(Slip.with_user(self.user).search([]), 'withdrawn')

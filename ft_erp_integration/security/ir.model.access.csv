@@ -4,3 +4,4 @@ access_holiday,holiday,model_ft_erp_holiday,base.group_user,1,0,0,0
 access_leave_balance,leave balance,model_ft_erp_leave_balance,base.group_user,1,0,0,0
 access_leave,leave,model_ft_erp_leave,base.group_user,1,1,1,1
 access_leave_refuse,leave refuse,model_ft_erp_leave_refuse,base.group_user,1,1,1,1
+access_payslip,payslip,model_ft_erp_payslip,base.group_user,1,0,0,0

@@ -36,6 +36,8 @@ class ErpClient(models.AbstractModel):
         except requests.RequestException as exc:
             _logger.warning('ERP %s: %s', action, type(exc).__name__)
             raise ErpUnavailable(_('The ERP is not reachable. Try again in a few minutes.'))
+        if response.headers.get('Content-Type', '').startswith('application/pdf') and response.status_code == 200:
+            return response.content
         try:
             data = response.json()
         except ValueError:
