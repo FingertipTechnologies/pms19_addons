@@ -147,8 +147,8 @@ class ProjectProject(models.Model):
 
     def _pl_guard_actual_date_vals(self, vals):
         """Refuse a direct write of an actual-entry date. Only the stamping
-        itself (context) and superuser (install backfill, migrations) pass."""
-        if self.env.su or self.env.context.get(STAMPING_CONTEXT_KEY):
+        itself (it runs as superuser) and install backfill / migrations pass."""
+        if self.env.su:  # not the context: an RPC caller can set that
             return
         if any(fname in vals for fname in PL_ACTUAL_DATE_FIELDS.values()):
             raise UserError(_(
@@ -196,8 +196,8 @@ class ProjectProject(models.Model):
         return result
 
     def _check_date_edit_permission(self, vals):
-        """Technical Architects may edit the planned lifecycle dates directly
-        while EVERY project in self is an Implementation project in an early
+        """Technical Architects may fill in planned lifecycle dates still
+        empty while EVERY project in self is an Implementation project in an early
         stage (KICKOFF or DISC). On create (self empty) they are allowed too.
         Superuser and the Date Extension Approver keep their rights; everybody
         else falls through to project_date_extension's check, which refuses
@@ -208,8 +208,10 @@ class ProjectProject(models.Model):
         if self.env.su:
             return
         user = self.env.user
-        if user.has_group(APPROVER_GROUP):
-            # Administrators too: a planned date still empty may be filled,
+        architect = user.has_group(TECHNICAL_ARCHITECT_GROUP) and all(
+            project._pl_in_early_stage() for project in self)
+        if user.has_group(APPROVER_GROUP) or architect:
+            # Technical Architects and Administrators too: a planned date still empty may be filled,
             # one already set only changes through an approved Date
             # Extension Request (applied as superuser).
             changed = [label for name, label in self._sequenced_date_fields()
@@ -221,9 +223,6 @@ class ProjectProject(models.Model):
                     "%(dates)s cannot be changed directly. Raise a Date "
                     "Extension Request; the date changes once it is approved.",
                     dates=", ".join(changed)))
-            return
-        if user.has_group(TECHNICAL_ARCHITECT_GROUP) and all(
-                project._pl_in_early_stage() for project in self):
             return
         return super()._check_date_edit_permission(vals)
 

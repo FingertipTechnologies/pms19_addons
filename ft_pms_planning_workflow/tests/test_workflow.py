@@ -1146,6 +1146,27 @@ class TestPmsStageWorkflow(TransactionCase):
     # ------------------------------------------------------------------
     # lock
     # ------------------------------------------------------------------
+    def _approved_lock(self, project, locked):
+        group = self.env.ref('ft_pms_planning_workflow.group_project_lock_finance')
+        self.finance.write({'group_ids': [Command.link(group.id)]})
+        project = project.with_user(self.finance)
+        project.action_pwf_lock_project() if locked else project.action_pwf_unlock_project()
+
+    def _approve_date_extension(self, project, field_name, new_date):
+        if 'project.date.extension.request' not in self.env:
+            self.skipTest('Date extension module is not installed')
+        target = self.env['project.lifecycle.date'].search([('field_name', '=', field_name)], limit=1)
+        request = self.env['project.date.extension.request'].sudo().create({
+            'project_id': project.id, 'date_to_extend_id': target.id,
+            'requester_id': self.pm.id, 'requested_date': new_date,
+            'reason': 'Regression test extension'})
+        request.with_user(self.pm).action_submit_request()
+        before = self.env['mail.mail'].search_count([('email_to', '=', 'info@fingertipplus.com')])
+        request.with_user(self.admin)._do_approve()
+        self.assertEqual(request.state, 'approved')
+        self.assertEqual(self.env['mail.mail'].search_count([
+            ('email_to', '=', 'info@fingertipplus.com')]), before + 1)
+
     def test_lock_blocks_tasks_and_timesheets(self):
         task = self.env['project.task'].create({
             'name': 'PWF existing task',
@@ -1171,10 +1192,10 @@ class TestPmsStageWorkflow(TransactionCase):
                 'employee_id': employee.id,
                 'unit_amount': 1.0,
             })
-        # PM cannot unlock; an administrator can.
+        # Nobody unlocks directly; an approved request does.
         with self.assertRaises(AccessError):
             self.project.with_user(self.pm).write({'pwf_locked': False})
-        self.project.with_user(self.admin).write({'pwf_locked': False})
+        self._approved_lock(self.project, False)
         self.assertFalse(self.project.pwf_locked)
         self.assertTrue(self.project.pwf_manual_unlock)
         self.env['project.task'].with_user(self.pm).create({
@@ -1220,7 +1241,7 @@ class TestPmsStageWorkflow(TransactionCase):
         Project._cron_pwf_lock_overdue_projects()
         self.assertTrue(project.pwf_locked)
         # Extending the missed milestone date clears overdue and the lock.
-        project.with_user(self.admin).write({'brd_approval_date': today + timedelta(days=2)})
+        self._approve_date_extension(project, 'brd_approval_date', today + timedelta(days=2))
         self.assertFalse(project.ft_is_overdue)
         self.assertFalse(project.pwf_locked)
         Project._cron_pwf_evaluate_locks()
@@ -1230,12 +1251,12 @@ class TestPmsStageWorkflow(TransactionCase):
         project = self.project
         project.with_user(self.pm).write({'pl_on_hold': True})
         self.assertTrue(project.pwf_locked)
-        project.with_user(self.admin).write({'pwf_locked': False})
+        self._approved_lock(project, False)
         self.assertFalse(project.pwf_locked)
         self.assertTrue(project.pwf_manual_unlock)
         # Re-evaluation (cron, date edits) honours the override.
         self.env['project.project']._cron_pwf_evaluate_locks()
-        project.with_user(self.admin).write({'date': fields.Date.today() + timedelta(days=90)})
+        project.sudo().write({'date': fields.Date.today() + timedelta(days=90)})
         self.assertFalse(project.pwf_locked)
         self.assertTrue(project.pwf_manual_unlock)
         # A stage change drops the override; still on hold -> locked again.
@@ -1292,8 +1313,7 @@ class TestPmsStageWorkflow(TransactionCase):
         project = self._make_overdue(self.project)
         with self.assertRaisesRegex(UserError, 'while it is overdue'):
             self._move(project, 'reg')
-        project.with_user(self.admin).write(
-            {'ft_regression_date': fields.Date.today() + timedelta(days=3)})
+        self._approve_date_extension(project, 'ft_regression_date', fields.Date.today() + timedelta(days=3))
         self.assertFalse(project.ft_is_overdue)
         self.assertFalse(project.pwf_locked)
         self._move(project, 'reg')
@@ -1311,7 +1331,7 @@ class TestPmsStageWorkflow(TransactionCase):
         """The admin unlock frees tasks and timesheets, not the stage."""
         project = self._make_overdue(self.project)
         self.assertTrue(project.pwf_locked)
-        project.with_user(self.admin).write({'pwf_locked': False})
+        self._approved_lock(project, False)
         # pwf_locked False is what frees tasks and timesheets (their guards
         # read the flag); creating a task here would only exercise the
         # task-source rules of bt_project_customization, not the lock.
@@ -1351,8 +1371,7 @@ class TestPmsStageWorkflow(TransactionCase):
         self.assertEqual(
             first, 'Overdue: %s. Extend the date first.' % project.ft_overdue_reason)
         # Extending the date drops the line again.
-        project.with_user(self.admin).write(
-            {'ft_regression_date': fields.Date.today() + timedelta(days=3)})
+        self._approve_date_extension(project, 'ft_regression_date', fields.Date.today() + timedelta(days=3))
         project.invalidate_recordset(['pwf_next_stage_missing'])
         self.assertNotIn('Overdue:', project.pwf_next_stage_missing or '')
 

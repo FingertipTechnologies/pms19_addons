@@ -210,31 +210,27 @@ class TestProjectStageDates(TransactionCase):
         project = self._create(stage=self.disc)
         self.assertEqual(EARLY_STAGE_KEYS, ('kickoff', 'disc'))
         self.assertTrue(project._pl_in_early_stage())
-        # DISC: the architect may edit directly ...
-        project.with_user(self.architect).write(
-            {'brd_approval_date': today + timedelta(days=3)})
-        self.assertEqual(project.brd_approval_date, today + timedelta(days=3))
-        self.assertTrue(project.with_user(self.architect).ft_can_edit_project_dates)
-        # ... a plain Project Manager may not ...
+        # A date already set is changed by nobody directly, approver included ...
+        wanted = today + timedelta(days=3)
+        for user in (self.architect, self.approver):
+            with self.assertRaises(UserError):
+                project.with_user(user).write({'brd_approval_date': wanted})
         with self.assertRaises(AccessError):
-            project.with_user(self.pm).write(
-                {'brd_approval_date': today + timedelta(days=2)})
+            project.with_user(self.pm).write({'brd_approval_date': wanted})
         self.assertFalse(project.with_user(self.pm).ft_can_edit_project_dates)
-        # ... and the approver always may.
-        project.with_user(self.approver).write(
-            {'brd_approval_date': today + timedelta(days=2)})
-        self.assertTrue(project.with_user(self.approver).ft_can_edit_project_dates)
-        # DEV: the architect goes through a Date Extension Request like
-        # everybody else; the approver keeps the direct edit.
-        project.write({'stage_id': self.dev.id})
+        # ... but the architect may fill an empty one in an early stage.
+        project.write({'brd_approval_date': False})
+        project.with_user(self.architect).write({'brd_approval_date': wanted})
+        self.assertEqual(project.brd_approval_date, wanted)
+        # The caller's context is no way past the actual dates' guard.
+        with self.assertRaises(UserError):
+            project.with_user(self.approver).with_context(pl_stamping_actual_dates=True).write(
+                {'pl_actual_dev_date': today})
+        # DEV: the architect no longer fills dates in.
+        project.write({'stage_id': self.dev.id, 'brd_approval_date': False})
         self.assertFalse(project._pl_in_early_stage())
         with self.assertRaises(AccessError):
-            project.with_user(self.architect).write(
-                {'brd_approval_date': today + timedelta(days=3)})
-        self.assertFalse(project.with_user(self.architect).ft_can_edit_project_dates)
-        project.with_user(self.approver).write(
-            {'brd_approval_date': today + timedelta(days=3)})
-        self.assertEqual(project.brd_approval_date, today + timedelta(days=3))
+            project.with_user(self.architect).write({'brd_approval_date': wanted})
         # Kick-off Date is protected now too (it never was: label mismatch).
         with self.assertRaises(AccessError):
             project.with_user(self.pm).write({'kick_start_meeting_date': today})

@@ -53,7 +53,11 @@
     #   Project) with Actual / Estimated hours per row; a resource total bar
     #   (Employee wise) opens the Task Planner for that resource across all
     #   projects (it did nothing before).
-    'version': '19.0.1.35.0',
+    # 19.0.1.36.0: a manual project lock / unlock is a request: the approval link
+    #   goes to info@fingertipplus.com and the lock changes once approved there.
+    # 19.0.1.37.0: Finance changes locks directly; notification only; old links disabled.
+    # 19.0.1.38.0: task list: approval buttons share the OpenTime header, so both show.
+    'version': '19.0.1.38.0',
     'summary': 'Project Planner, weekly Task Planner, Avg. Daily Effort and '
                'gated project stage workflow with approvals and notifications.',
     'description': """
@@ -99,6 +103,7 @@ PMS Planning & Stage Workflow
         'views/project_project_list_views.xml',
         'views/project_stage_approval_views.xml',
         'views/project_project_workflow_views.xml',
+        'views/lock_approval_page.xml',
         'views/res_config_settings_views.xml',
         'views/planner_menus.xml',
         'views/project_task_amc_approval_views.xml',

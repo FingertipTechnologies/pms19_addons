@@ -1,0 +1,5 @@
+<odoo>
+    <template id="lock_approval_page" name="Project Lock Approval Retired">
+        <div>Email approval is no longer available. Finance changes the lock directly in PMS.</div>
+    </template>
+</odoo>

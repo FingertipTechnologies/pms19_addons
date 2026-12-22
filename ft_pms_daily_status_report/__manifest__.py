@@ -37,7 +37,9 @@
     #   start; resource plan per week Working Days, W labels, AMC /
     #   Implementation split; timesheet split into submitted / approved /
     #   approved by PM with two decimals.
-    'version': '19.0.4.11.0',
+    # 19.0.4.12.0 the daily cron sends the e-mails itself instead of leaving
+    #   them to the hourly mail queue, and runs before the other due jobs.
+    'version': '19.0.4.12.0',
     'summary': 'Daily insight e-mails: Implementation, Support, Development, '
                'QA, Sales, Trainee, Marketing and Resource Plan',
     'category': 'Project',

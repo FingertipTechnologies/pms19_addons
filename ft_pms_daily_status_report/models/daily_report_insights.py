@@ -214,15 +214,16 @@ class FtPmsDailyReportInsights(models.AbstractModel):
              _("Internal h"), _("External h"), _("Reopened issues"),
              _("Reopen h"), _("Total h"), _("Bug fix %")],
             rows,
-            note=_("Classified from the Task Type and Task Status saved on each "
-                   "time entry: User Story + Working = story hours, any other "
-                   "status on a User Story = bug fix hours; Internal Call and "
-                   "External Call hours are shown separately. Reopen hours are "
-                   "included in the logged hours. Total h (yellow) = story + "
-                   "bug fix + internal + external hours. Sorted by Bug fix %% "
-                   "highest first. Bug fix %% = bug fix hours ÷ "
-                   "story hours × 100; above %s%% appears in red, a zero "
-                   "denominator displays a dash.", BUG_FIX_RED_PCT))
+            note=_("User Story entries created after the task's First Development "
+                   "Complete (and dated on or after that day) = bug fix hours; "
+                   "all other User Story hours = story hours (matching Bug Fix "
+                   "Hours on the task). Internal Call and External Call hours "
+                   "are shown separately. Reopen hours are included in the "
+                   "logged hours. Total h (yellow) = story + bug fix + internal "
+                   "+ external hours. Sorted by Bug fix %% highest first. Bug "
+                   "fix %% = bug fix hours ÷ story hours × 100; above %s%% "
+                   "appears in red, a zero denominator displays a dash.",
+                   BUG_FIX_RED_PCT))
 
         def lead_section(role, key, title, who, acts, hours):
             """One line per person and project: person A-Z, then the highest
@@ -981,6 +982,8 @@ class FtPmsDailyReportInsights(models.AbstractModel):
             if employee not in submitted:
                 submitted[employee] = [0.0] * len(days)
                 approved[employee] = [0.0] * len(days)
+            if line.ft_approval_state == 'rejected':   # listed, but not counted
+                continue
             hours = line.unit_amount or 0.0
             i = index_of[line.date]
             submitted[employee][i] += hours
@@ -1028,8 +1031,8 @@ class FtPmsDailyReportInsights(models.AbstractModel):
             last=format_date(self.env, days[0]))
         payload = self._payload('timesheet', report_date, intro, [
             table('ts_submitted', _("Submitted hours"), submitted,
-                  _("Total hours submitted by each employee on each date, "
-                    "whatever the approval status.")),
+                  _("Hours submitted by each employee on each date, pending "
+                    "and approved. Rejected hours are not counted.")),
             table('ts_approved', _("Approved hours"), approved,
                   _("Only the hours of time entries whose Approval Status is "
                     "Approved.")),

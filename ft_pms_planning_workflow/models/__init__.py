@@ -5,6 +5,7 @@ from . import task_week_move
 from . import project_stage_approval
 from . import project_project_workflow
 from . import project_project_lock
+from . import project_lock_request
 from . import project_task_workflow
 from . import account_analytic_line
 from . import res_company

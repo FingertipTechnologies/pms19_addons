@@ -31,7 +31,7 @@
                     <label for="pwf_locked" string="Locked"/>
                     <field name="pwf_locked" widget="pwf_project_lock_toggle" nolabel="1"/>
                     <span class="badge text-bg-secondary" invisible="not pwf_manual_unlock">Manually Unlocked</span>
-                    <span class="text-muted small">Set automatically on Closed / Hold / overdue; switching it off keeps the project unlocked until its stage changes.</span>
+                    <span class="text-muted small">Finance changes it directly; a notification is sent to info@fingertipplus.com. Set automatically on Closed / Hold / overdue; switching it off keeps the project unlocked until its stage changes.</span>
                 </div>
                 <field name="pwf_manual_unlock" invisible="1"/>
                 <field name="pwf_locked" invisible="1"/>

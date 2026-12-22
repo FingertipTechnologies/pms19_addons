@@ -15,27 +15,26 @@
 
     <!-- All Tasks list: Approval column + bulk Approve / Reject / Reset.
          project.open_view_all_tasks_list_view is the primary list of the
-         All Tasks action; no sibling addon adds a <header> to the task
-         lists, so one is created as the first child of <list>. -->
+         All Tasks action. ft_task_hours_tracker already adds a <header>
+         (OpenTime) to every task list; the buttons go inside it, because
+         only the last <header> of a list is shown. -->
     <record id="view_task_all_list_pwf_amc_approval" model="ir.ui.view">
         <field name="name">project.task.all.list.pwf.amc.approval</field>
         <field name="model">project.task</field>
         <field name="inherit_id" ref="project.open_view_all_tasks_list_view"/>
         <field name="arch" type="xml">
-            <xpath expr="/list/*[1]" position="before">
-                <header>
-                    <!-- Here ft_project_type / pwf_amc_approval are the
-                         SELECTION summary built by static/src/list_header_buttons. -->
-                    <button name="action_pwf_amc_approve" type="object"
-                            string="Approve" class="btn-primary"
-                            invisible="not pwf_amc_is_completed or ft_project_type != 'amc' or pwf_amc_approval == 'approved'"/>
-                    <button name="action_pwf_amc_reject" type="object"
-                            string="Reject"
-                            invisible="not pwf_amc_is_completed or ft_project_type != 'amc' or pwf_amc_approval == 'rejected'"/>
-                    <button name="action_pwf_amc_reset" type="object"
-                            string="Reset Approval"
-                            invisible="ft_project_type != 'amc' or not pwf_amc_approval"/>
-                </header>
+            <xpath expr="//header" position="inside">
+                <!-- Here ft_project_type / pwf_amc_approval are the
+                     SELECTION summary built by static/src/list_header_buttons. -->
+                <button name="action_pwf_amc_approve" type="object"
+                        string="Approve" class="btn-primary"
+                        invisible="not pwf_amc_is_completed or ft_project_type != 'amc' or pwf_amc_approval == 'approved'"/>
+                <button name="action_pwf_amc_reject" type="object"
+                        string="Reject"
+                        invisible="not pwf_amc_is_completed or ft_project_type != 'amc' or pwf_amc_approval == 'rejected'"/>
+                <button name="action_pwf_amc_reset" type="object"
+                        string="Reset Approval"
+                        invisible="ft_project_type != 'amc' or not pwf_amc_approval"/>
             </xpath>
             <xpath expr="//field[@name='stage_id']" position="after">
                 <field name="ft_project_type" column_invisible="1"/>

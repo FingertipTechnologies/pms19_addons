@@ -6,12 +6,12 @@ A project is locked automatically while it is CLOSED or on HOLD (stage or the
 holds any more. A locked project accepts no new tasks and no timesheet entries
 (enforced in project_task_workflow.py / account_analytic_line.py).
 
-Administrator overrides:
+Finance overrides (applied directly, with an e-mail notification):
   * unlocking by hand sets ``pwf_manual_unlock``: the project stays unlocked
     until its stage changes (the override is then cleared and the rules apply
     again);
   * locking by hand sets ``pwf_manual_lock``: the project stays locked until an
-    administrator unlocks it.
+    Finance member unlocks it.
 
 The lock is re-evaluated after every create / write touching the stage, the
 hold flag, the project type or any date field, and by the daily cron (the
@@ -23,7 +23,7 @@ stage cannot be changed at all - forward or backward, by anyone, administrators
 included - until a Date Extension Request moves the missed date forward. The
 approval flow (project_date_extension) writes the extended date under sudo,
 which clears ``ft_is_overdue`` and with it the freeze. Only superuser / sudo
-writes (crons, migrations, server actions) are exempt. The administrator's
+writes (crons, migrations, server actions) are exempt. The Finance member's
 manual unlock frees tasks and timesheets only; it never frees the stage.
 """
 import logging
@@ -33,7 +33,7 @@ from odoo.exceptions import AccessError, UserError
 
 _logger = logging.getLogger(__name__)
 
-# Fields only an administrator may change by hand.
+# Fields that change by hand only through the Finance actions.
 PWF_ADMIN_FIELDS = ('pwf_locked', 'pwf_manual_unlock', 'pwf_manual_lock')
 # Stage keys (project.project.stage._ft_stage_key) that lock the project.
 PWF_LOCK_STAGE_KEYS = ('closed', 'hold')
@@ -48,19 +48,19 @@ class ProjectProjectLock(models.Model):
         help='A locked project accepts no new tasks and no timesheet entries. '
              'Set automatically while the project is closed, on hold or '
              'overdue and released automatically once it no longer is; an '
-             'Administrator can override it.',
+             'explicitly authorized Finance member can override it.',
     )
     pwf_manual_unlock = fields.Boolean(
-        string='Unlocked by Administrator', copy=False,
-        help='Set when an Administrator unlocks the project: it then stays '
+        string='Unlocked by Finance', copy=False,
+        help='Set when a Finance member unlocks the project: it then stays '
              'unlocked until its stage changes. The unlock frees tasks and '
              'timesheets only: an overdue project still cannot change stage '
              'until its missed date is extended (Date Extension Request).',
     )
     pwf_manual_lock = fields.Boolean(
-        string='Locked by Administrator', copy=False,
-        help='Set when an Administrator locks the project by hand: it then '
-             'stays locked until an Administrator unlocks it.',
+        string='Locked by Finance', copy=False,
+        help='Set when a Finance member locks the project by hand: it then '
+             'stays locked until a Finance member unlocks it.',
     )
 
     # ------------------------------------------------------------------
@@ -83,7 +83,7 @@ class ProjectProjectLock(models.Model):
         return self._pwf_should_lock()
 
     def _pwf_evaluate_lock(self):
-        """Bring pwf_locked in line with the rules and the admin overrides."""
+        """Bring pwf_locked in line with the rules and the Finance overrides."""
         projects = self.sudo().with_context(pwf_lock_eval=True).exists()
         to_lock = projects.browse()
         to_unlock = projects.browse()
@@ -110,9 +110,7 @@ class ProjectProjectLock(models.Model):
 
     @api.model
     def _pwf_can_manage_project_lock(self):
-        return (self.env.su
-                or self.env.user == self.env.ref('base.user_admin')
-                or self.env.user.has_group('ft_pms_planning_workflow.group_project_lock_finance'))
+        return self.env.user.has_group('ft_pms_planning_workflow.group_project_lock_finance')
 
     @api.depends_context('uid', 'su')
     def _compute_pwf_can_manage_lock(self):
@@ -121,29 +119,21 @@ class ProjectProjectLock(models.Model):
             project.pwf_can_manage_lock = allowed
 
     def action_pwf_lock_project(self):
-        return self._pwf_set_manual_lock(True)
+        return self._pwf_request_lock(True)
 
     def action_pwf_unlock_project(self):
-        return self._pwf_set_manual_lock(False)
-
-    def _pwf_set_manual_lock(self, locked):
-        self.ensure_one()
-        if not self._pwf_can_manage_project_lock():
-            raise AccessError(_('Only the main Administrator or a Project Lock / Unlock (Finance) group member can lock or unlock a project.'))
-        self.check_access('read')
-        # Elevate only this fixed field after checking role and record access.
-        # Finance does not need general project write permission.
-        self.sudo().write({'pwf_locked': locked})
-        return True
+        return self._pwf_request_lock(False)
 
     def _pwf_check_lock_rights(self, vals):
-        if self._pwf_can_manage_project_lock():
+        """Manual changes go through the Finance action, which checks access
+        before elevating this specific write."""
+        if self.env.su:
             return
         if any(
             bool(project[fname]) != bool(vals[fname])
             for project in self for fname in PWF_ADMIN_FIELDS if fname in vals
         ):
-            raise AccessError(_("Only the main Administrator or a Project Lock / Unlock (Finance) group member can lock or unlock a project."))
+            raise AccessError(_("Only the Project Lock / Unlock (Finance) group may change the lock. Use the Locked switch on the project form."))
 
     def _pwf_check_overdue_stage_change(self, vals):
         """Refuse a stage change of an overdue Implementation project.
@@ -201,29 +191,32 @@ class ProjectProjectLock(models.Model):
     # ------------------------------------------------------------------
     @api.model_create_multi
     def create(self, vals_list):
-        if not self._pwf_can_manage_project_lock():
+        if not self.env.su:
             if any(vals.get(fname) for vals in vals_list for fname in PWF_ADMIN_FIELDS):
-                raise AccessError(_("Only the main Administrator or a Project Lock / Unlock (Finance) group member can lock or unlock a project."))
+                raise AccessError(_("Use the Finance lock action after creating the project."))
         projects = super().create(vals_list)
         projects._pwf_evaluate_lock()
         return projects
 
     def write(self, vals):
+        old_locks = {p.id: p.pwf_locked for p in self} if 'pwf_locked' in vals else {}
         if self.env.su and self.env.context.get('pwf_lock_eval'):
-            return super().write(vals)
+            result = super().write(vals)
+            self.filtered(lambda p: p.pwf_locked != old_locks.get(p.id, p.pwf_locked))._pwf_notify_lock_change()
+            return result
         vals = dict(vals)
         self._pwf_check_lock_rights(vals)
         # Before anything is written. This class is registered after the
         # workflow class (models/__init__.py), so its write runs first and the
         # overdue reason is what the user sees, ahead of any stage-gate message.
         self._pwf_check_overdue_stage_change(vals)
-        is_admin = self._pwf_can_manage_project_lock()
-        if 'pwf_locked' in vals and not is_admin:
-            # Unchanged (the rights check passed): a no-op from a non-admin
-            # must not turn into a manual override.
-            del vals['pwf_locked']
+        if not self.env.su:
+            # Unchanged (the check passed): a no-op must not turn into a
+            # manual override.
+            for fname in PWF_ADMIN_FIELDS:
+                vals.pop(fname, None)
         if 'pwf_locked' in vals:
-            # An explicit lock / unlock is an administrator override.
+            # A Finance lock / unlock sets the manual override.
             if vals['pwf_locked']:
                 vals.setdefault('pwf_manual_lock', True)
                 vals.setdefault('pwf_manual_unlock', False)
@@ -235,12 +228,13 @@ class ProjectProjectLock(models.Model):
         old_stages = ({project.id: project.stage_id for project in self}
                       if triggered else {})
         result = super().write(vals)
+        self.filtered(lambda p: p.pwf_locked != old_locks.get(p.id, p.pwf_locked))._pwf_notify_lock_change()
         if triggered:
             moved = self.filtered(
                 lambda p: p.stage_id != old_stages.get(p.id)
                 and p.pwf_manual_unlock)
             if moved:
-                # The admin unlock override lasts until the stage changes.
+                # The Finance unlock override lasts until the stage changes.
                 moved.sudo().with_context(pwf_lock_eval=True).write(
                     {'pwf_manual_unlock': False})
             self._pwf_evaluate_lock()

@@ -13,7 +13,7 @@
     <record id="group_project_lock_finance" model="res.groups">
         <field name="name">Project Lock / Unlock (Finance)</field>
         <field name="privilege_id" ref="bt_project_customization.res_groups_privilege_project_timesheet"/>
-        <field name="comment">May manually lock or unlock accessible projects. Assign explicitly; PMS Admin and Finance Clearance do not grant this permission.</field>
+        <field name="comment">May directly lock or unlock accessible projects; a notification goes to info@fingertipplus.com. Assign explicitly; PMS Admin and Finance Clearance do not grant this permission.</field>
     </record>
 
     <record id="rule_ft_pms_stage_approval_company" model="ir.rule">

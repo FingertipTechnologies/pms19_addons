@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 import pytz
 from dateutil.relativedelta import relativedelta
 
-from odoo import _, api, fields, models, Command
+from odoo import Command, _, api, fields, models, modules
 from odoo.tools.misc import format_date
 
 _logger = logging.getLogger(__name__)
@@ -251,23 +251,20 @@ class FtPmsDailyReport(models.AbstractModel):
         """'story' / 'bug' / 'internal' / 'external' / 'pm' / 'tl' / 'qa' /
         'other' for one time entry.
 
-        From the Task Type and Task Status captured on the entry when it was
-        logged. User Story: Working = user story hours, any other status =
-        bug fix hours (developers only; other roles' time on a user story is
-        user story time). Entries logged before the capture existed fall
-        back to the task's current type and the former bug-fix rule (logged
-        after the task's First Development Complete)."""
+        User Story (developers only): matches project.task.ft_bug_fix_hours —
+        entries created after the task's First Development Complete (and dated
+        on or after that local day) are bug fix hours; all other developer
+        User Story hours are story hours. Other roles' time on a user story
+        is always story time."""
         task = line.task_id
         task_type = line.ft_entry_task_type or (task.task_type if task else False)
         if task_type == 'user_story':
             if not developer:
                 return 'story'
-            if line.ft_entry_stage_name:
-                working = line.ft_entry_stage_name.strip().lower() == 'working'
-                return 'story' if working else 'bug'
             cutoff = task.ft_first_development_complete if task else False
-            if cutoff and line.create_date > cutoff and line.date >= (
-                    pytz.utc.localize(cutoff).astimezone(tz).date()):
+            if (cutoff and line.create_date and line.create_date > cutoff
+                    and line.date and line.date >= (
+                        pytz.utc.localize(cutoff).astimezone(tz).date())):
                 return 'bug'
             return 'story'
         return {'internal_call': 'internal', 'external_call': 'external',
@@ -846,8 +843,8 @@ class FtPmsDailyReport(models.AbstractModel):
           asked for by name (``report_types``);
         * dedupe: a (day, report type) already queued or sent is skipped
           unless ``force``; a failed one is rebuilt and resent;
-        * ``force_send``: deliver immediately (wizard / retry) instead of
-          waiting for the mail queue cron.
+        * ``force_send``: deliver immediately (wizard / retry). The daily
+          cron delivers through ``_deliver_now`` instead.
         """
         company = self._report_company()
         report_date = report_date or self._report_date(company)
@@ -926,6 +923,33 @@ class FtPmsDailyReport(models.AbstractModel):
     # Cron
     # ------------------------------------------------------------------
     @api.model
+    def _deliver_now(self, logs):
+        """Send the queued e-mails of ``logs`` right away instead of waiting
+        for the mail queue cron, which only runs once an hour. Cron only: it
+        commits.
+
+        The e-mails are committed before the delivery, so when the mail
+        server drops the connection they are still in the queue, and each one
+        is committed once sent, so a later error never sends it twice.
+        """
+        mails = logs.mail_id.sudo().filtered(lambda m: m.state == 'outgoing')
+        if not mails:
+            return
+        auto_commit = not modules.module.current_test
+        if auto_commit:
+            self.env.cr.commit()
+        try:
+            mails.send(auto_commit=auto_commit, raise_exception=False)
+        except Exception:  # noqa: BLE001 - the mail queue takes over
+            if not auto_commit:
+                raise
+            self.env.cr.rollback()
+            _logger.exception("Daily reports: immediate delivery interrupted, "
+                              "the remaining e-mails are left to the mail queue.")
+            self.env.ref('mail.ir_cron_mail_scheduler_action').sudo()._trigger()
+        logs._sync_mail_state()
+
+    @api.model
     def _cron_send_daily_reports(self):
         """PMS: Send Daily Implementation and AMC Reports (daily, at the
         company's send hour)."""
@@ -935,6 +959,7 @@ class FtPmsDailyReport(models.AbstractModel):
         # sure the stored lines are today's before reading them.
         self.env['ft.project.stage.line'].sudo()._rebuild_for_projects()
         logs = self.send_daily_reports()
+        self._deliver_now(logs)
         _logger.info("Daily status report: %s e-mail(s) processed.", len(logs))
         return True
 
