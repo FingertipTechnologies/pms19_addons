@@ -8,28 +8,20 @@
         <t t-set="td_style" t-value="'padding:4px 8px;border-bottom:1px solid #d5dbe3;font-size:13px;line-height:1.35;vertical-align:top;color:#1f2933;'"/>
         <t t-set="red_cell" t-value="'background:#fdecea;color:#b00020;font-weight:bold;'"/>
         <div style="margin:0;padding:0;font-family:Verdana,'DejaVu Sans',Geneva,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1f2933;">
-            <div style="border-top:6px solid #2a5298;padding:14px 0 0 0;">
-                <table cellpadding="0" cellspacing="0" style="width:100%;border-collapse:collapse;">
-                    <tr>
-                        <td style="font-size:12px;font-weight:bold;color:#2a5298;letter-spacing:1px;">FINGERTIP &#160;/&#160; PMS</td>
-                        <td style="font-size:12px;font-weight:bold;color:#5b6b7b;text-align:right;letter-spacing:1px;"><t t-out="date_str"/> &#160;·&#160; DAILY EMAIL</td>
-                    </tr>
-                </table>
-                <h2 style="margin:10px 0 12px 0;font-size:26px;color:#1b2f52;" t-out="title"/>
-            </div>
-            <p style="margin:0 0 6px 0;">Dear <t t-out="user_name"/>,</p>
-            <p style="margin:0 0 14px 0;" t-out="intro"/>
+            <h2 style="margin:0 0 10px 0;font-size:24px;color:#1b2f52;" t-out="title"/>
+            <div style="border-top:6px solid #2a5298;padding:10px 0 0 0;"/>
+            <p t-if="intro and not (legend and legend_top and report_type == 'resource_plan')" style="margin:0 0 12px 0;" t-out="intro"/>
             <table t-if="legend and legend_top" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:4px 0 12px -6px;">
                 <tr>
                     <td t-foreach="legend" t-as="item" t-attf-style="background:#{item[1]};padding:8px 10px;font-size:13px;font-weight:bold;color:#1f2933;width:25%;" t-out="item[0]"/>
                 </tr>
             </table>
+            <p t-if="intro and legend and legend_top and report_type == 'resource_plan'" style="margin:0 0 12px 0;" t-out="intro"/>
 
             <t t-foreach="sections" t-as="section">
-                <h3 style="margin:14px 0 3px 0;font-size:16px;color:#2a5298;" t-out="section['title']"/>
-                <p t-if="section['note']" style="margin:0 0 6px 0;font-size:12px;color:#5b6b7b;" t-out="section['note']"/>
-                <p t-if="not section['rows']" style="margin:0 0 12px 0;font-size:13px;color:#5b6b7b;">No records.</p>
-                <table t-else="" cellpadding="0" cellspacing="0" t-att-style="('border-collapse:separate;border-spacing:0;border:1px solid #c9d3e0;border-radius:10px;overflow:hidden;' if rounded else 'border-collapse:collapse;border:1px solid #c9d3e0;') + 'width:100%;margin:0 0 12px 0;'">
+                <h3 style="margin:14px 0 6px 0;font-size:16px;color:#2a5298;" t-out="section['title']"/>
+                <p t-if="not section['rows']" style="margin:0 0 6px 0;font-size:13px;color:#5b6b7b;">No records.</p>
+                <table t-else="" cellpadding="0" cellspacing="0" t-att-style="('border-collapse:separate;border-spacing:0;border:1px solid #c9d3e0;border-radius:10px;overflow:hidden;' if rounded else 'border-collapse:collapse;border:1px solid #c9d3e0;') + 'width:100%;margin:0 0 6px 0;'">
                     <tr>
                         <th t-foreach="section['headers']" t-as="header" t-att-style="th_style" t-out="header"/>
                     </tr>
@@ -44,6 +36,7 @@
                         <td t-foreach="section['total']" t-as="cell" t-att-style="td_style + 'font-weight:bold;white-space:nowrap;'" t-out="cell['v'] if cell['v'] != '—' else ''"/>
                     </tr>
                 </table>
+                <p t-if="section['note']" style="margin:0 0 12px 0;font-size:12px;color:#5b6b7b;" t-out="section['note']"/>
             </t>
 
             <table t-if="legend and not legend_top" cellpadding="0" cellspacing="0" style="width:100%;border-collapse:separate;border-spacing:6px 0;margin:4px 0 12px -6px;">

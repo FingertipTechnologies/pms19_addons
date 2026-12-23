@@ -268,8 +268,8 @@ class FtPmsDailyReportInsights(models.AbstractModel):
             "TL and PM hours come from their own time entries on TL Activity / "
             "PM Activity tasks; user story figures are their entries on User "
             "Story tasks. Counts use distinct tasks per person and project.")
-        intro = _("Rolling %(days)s days from %(start)s through %(end)s.",
-                  days=DEV_WINDOW_DAYS, start=format_date(self.env, start),
+        intro = _("Report from %(start)s to %(end)s",
+                  start=format_date(self.env, start),
                   end=format_date(self.env, report_date))
         return self._payload('development', report_date, intro,
                              [dev_section, tl_section, pm_section], limit)
@@ -455,8 +455,8 @@ class FtPmsDailyReportInsights(models.AbstractModel):
             'qa_months_bugs', _("Six-month QA performance | Bugs raised"), 1,
             _("Bugs raised per month, summed across projects (closed projects "
               "included)."))
-        intro = _("Rolling %(days)s days from %(start)s through %(end)s, inclusive.",
-                  days=DEV_WINDOW_DAYS, start=format_date(self.env, start),
+        intro = _("Report from %(start)s to %(end)s",
+                  start=format_date(self.env, start),
                   end=format_date(self.env, report_date))
         return self._payload('qa', report_date, intro,
                              [person_section, activity_section,
@@ -593,13 +593,9 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                    last=format_date(self.env, report_date), mtd=months[0][2]))
         won_count = sum(v[0][0] for v in per_user.values())
         won_value = sum(v[0][1] for v in per_user.values())
-        intro = _(
-            "%(open)s open opportunities total %(pipeline)s. %(month)s closures "
-            "to date total %(won)s across %(wins)s win(s).",
-            open=len(open_leads),
-            pipeline=self._lakh(sum(open_leads.mapped('expected_revenue')), company),
-            month=report_date.strftime('%B'),
-            won=self._lakh(won_value, company), wins=won_count)
+        intro = _("Report from %(start)s to %(end)s",
+                  start=format_date(self.env, first_day),
+                  end=format_date(self.env, report_date))
         # Per owner: open pipeline expected to close from this month to the
         # end of the 6th month after it (one total, no monthly breakup).
         horizon = first_day + relativedelta(months=7, days=-1)
@@ -692,8 +688,7 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                    "the weekly reviews dated in that calendar month. C1 = 100 "
                    "points · C2 = 50 points · C3 = 20 points · C4 = 0 points · "
                    "— = no review recorded."))
-        intro = _("Work hours since the start are split between delivery "
-                  "projects and training projects.")
+        intro = ''
         listed = trainees
         return self._payload('trainee', report_date, intro,
                              [work_section, score_section], limit,
@@ -772,11 +767,9 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                    days=DEV_WINDOW_DAYS, day=format_date(self.env, report_date)),
             total=[cell(_("Organic total")), cell(organic_total[0], num=True),
                    cell(organic_total[1], num=True), cell(rate(organic_total), num=True)])
-        intro = _(
-            "%(first)s – %(last)s · Paid campaigns generated %(paid)s lead(s) "
-            "and organic sources generated %(organic)s.",
-            first=format_date(self.env, first), last=format_date(self.env, report_date),
-            paid=paid_total[0], organic=organic_total[0])
+        intro = _("Report from %(start)s to %(end)s",
+                  start=format_date(self.env, first),
+                  end=format_date(self.env, report_date))
         return self._payload('marketing', report_date, intro,
                                [paid_section, organic_section], limit)
 
@@ -951,7 +944,7 @@ class FtPmsDailyReportInsights(models.AbstractModel):
         payload['legend'] = [
             (_("Grey   0 to <1 h"), PLAN_GREY), (_("Yellow   1 to <6 h"), PLAN_YELLOW),
             (_("Green   6 to 9 h"), PLAN_GREEN), (_("Red   Over 9 h"), PLAN_RED)]
-        payload['legend_top'] = True   # colour code above the tables
+        payload['legend_top'] = False  # colour code below the tables
         return payload
 
     # ------------------------------------------------------------------
@@ -1024,11 +1017,9 @@ class FtPmsDailyReportInsights(models.AbstractModel):
             + [cell(hours_of(sum(by_pm[k][i] for k in pm_keys)), num=True)
                for i in range(len(days))])
 
-        intro = _(
-            "Timesheet hours (hours:minutes) per employee for the last %(count)s working days "
-            "(Monday to Friday), %(first)s through %(last)s, latest date "
-            "first.", count=len(days), first=format_date(self.env, days[-1]),
-            last=format_date(self.env, days[0]))
+        intro = _("Report from %(start)s to %(end)s",
+                  start=format_date(self.env, days[-1]),
+                  end=format_date(self.env, days[0]))
         payload = self._payload('timesheet', report_date, intro, [
             table('ts_submitted', _("Submitted hours"), submitted,
                   _("Hours submitted by each employee on each date, pending "
@@ -1042,5 +1033,5 @@ class FtPmsDailyReportInsights(models.AbstractModel):
                 [('user_id', '!=', False)]).user_id))
         payload['legend'] = [(_("Red   0 hours / blank"), TS_RED),
                              (_("Light orange   below 9 h"), TS_ORANGE)]
-        payload['legend_top'] = True
+        payload['legend_top'] = False
         return payload

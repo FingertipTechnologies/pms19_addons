@@ -131,8 +131,35 @@ export class FtAnnouncementsPanel extends FtHomepageContent {
     static template = "ft_homepage.AnnouncementsPanel";
 }
 
+function isHomepageRootRoute() {
+    const path = (window.location.pathname || "").replace(/\/+$/, "");
+    if (path !== "/odoo" && path !== "/web") {
+        return false;
+    }
+    const searchParams = new URLSearchParams(window.location.search || "");
+    const hashParams = new URLSearchParams((window.location.hash || "").replace(/^#/, ""));
+    for (const key of ["action", "menu_id", "model", "id", "resId"]) {
+        if (searchParams.get(key) || hashParams.get(key)) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Register both as child components of web_responsive's AppsMenu so they can
 // be rendered inside its template (see quote_widget.xml).
 patch(AppsMenu, {
     components: { ...AppsMenu.components, FtQuoteWidget, FtAnnouncementsPanel },
+});
+
+// Odoo 19 uses path-based URLs (/odoo/project/123) without a legacy `menu_id`
+// param, so web_responsive's `menuId === 0` check opens the Homepage before
+// the target record finishes loading. Keep AppsMenu closed on deep links.
+patch(AppsMenu.prototype, {
+    setup() {
+        super.setup();
+        if (this.state && this.state.open && !isHomepageRootRoute()) {
+            this.state.open = false;
+        }
+    },
 });

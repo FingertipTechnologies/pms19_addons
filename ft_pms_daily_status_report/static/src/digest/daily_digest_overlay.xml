@@ -1,0 +1,142 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<templates xml:space="preserve">
+    <t t-name="ft_pms_daily_status_report.DailyDigestOverlay">
+        <div
+            t-if="state.isOpen"
+            class="ft_digest_overlay"
+            t-attf-style="top: {{ui.topOffset}}px;"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Daily PMS Insights Digest">
+
+            <!-- ============ MODE 1: MORNING DIGEST CARDS ============ -->
+            <t t-if="!isPreviewMode">
+                <header class="ft_digest_header">
+                    <div class="ft_digest_header__left">
+                        <div class="ft_digest_header__eyebrow">
+                            <span class="ft_digest_kicker">Morning Digest</span>
+                            <span class="ft_digest_date" t-esc="state.dateLabel"/>
+                        </div>
+                        <h2 class="ft_digest_title">
+                            Welcome back<t t-if="state.userName">, <t t-esc="state.userName"/></t>! Here are today's PMS insights.
+                        </h2>
+                        <p class="ft_digest_subtitle">
+                            Daily status reports addressed to you for today. Select any report card to preview the full mail document.
+                        </p>
+                    </div>
+                    <div class="ft_digest_header__actions">
+                        <button
+                            type="button"
+                            class="ft_digest_close_btn"
+                            t-on-click="onDismiss"
+                            title="Close digest and go to Home Screen"
+                            aria-label="Close digest">
+                            <i class="fa fa-times" aria-hidden="true"/>
+                        </button>
+                    </div>
+                </header>
+
+                <div class="ft_digest_body">
+                    <div class="ft_digest_inner">
+                        <!-- Summary KPI Strip -->
+                        <div class="ft_digest_kpis">
+                            <div class="ft_digest_kpi">
+                                <span class="ft_digest_kpi__label">Reports for You</span>
+                                <span class="ft_digest_kpi__value" t-esc="state.counts.total"/>
+                            </div>
+                        </div>
+
+                        <!-- Grouped Report Cards -->
+                        <div class="ft_digest_sections">
+                            <section t-foreach="groupedSections" t-as="section" t-key="section.title" class="ft_digest_section">
+                                <h3 class="ft_digest_section__title" t-esc="section.title"/>
+                                <div class="ft_digest_grid">
+                                    <button
+                                        t-foreach="section.items"
+                                        t-as="report"
+                                        t-key="report.id"
+                                        type="button"
+                                        class="ft_digest_card"
+                                        t-on-click="() => this.onSelectReport(report)">
+                                        <div class="ft_digest_card__top">
+                                            <div class="ft_digest_card__title_wrap">
+                                                <span class="ft_digest_card__icon">
+                                                    <i t-attf-class="fa {{report.icon}}" aria-hidden="true"/>
+                                                </span>
+                                                <span class="ft_digest_card__title" t-esc="report.title"/>
+                                            </div>
+                                        </div>
+
+                                        <p class="ft_digest_card__summary" t-esc="report.summary"/>
+
+                                        <div class="ft_digest_card__meta" t-if="countBadgeLabel(report)">
+                                            <span class="ft_digest_card__metric" t-esc="countBadgeLabel(report)"/>
+                                        </div>
+
+                                        <div class="ft_digest_card__footer">
+                                            <span class="ft_digest_card__cta">
+                                                Preview Report <i class="fa fa-arrow-right" aria-hidden="true"/>
+                                            </span>
+                                            <span class="ft_digest_card__role" t-esc="report.recipient_role"/>
+                                        </div>
+                                    </button>
+                                </div>
+                            </section>
+                        </div>
+                    </div>
+                </div>
+            </t>
+
+            <!-- ============ MODE 2: MAIL DOCUMENT PREVIEW ============ -->
+            <t t-else="">
+                <header class="ft_digest_preview_header">
+                    <div class="ft_digest_preview_header__left">
+                        <button type="button" class="ft_digest_btn_back" t-on-click="onBackToDigest">
+                            <i class="fa fa-arrow-left" aria-hidden="true"/>
+                            <span>Back to All Insights</span>
+                        </button>
+                        <div class="ft_digest_preview_header__titles">
+                            <div class="ft_digest_preview_header__title_row">
+                                <h2 class="ft_digest_preview_title" t-esc="(state.preview and state.preview.title) or state.previewTarget.title"/>
+                                <span class="ft_digest_role_pill" t-esc="(state.preview and state.preview.recipient_role) or state.previewTarget.recipient_role"/>
+                            </div>
+                            <div class="ft_digest_preview_subject" t-esc="(state.preview and state.preview.subject) or state.dateLabel"/>
+                        </div>
+                    </div>
+                    <div class="ft_digest_header__actions">
+                        <button
+                            type="button"
+                            class="ft_digest_close_btn"
+                            t-on-click="onDismiss"
+                            title="Close digest and go to Home Screen"
+                            aria-label="Close digest">
+                            <i class="fa fa-times" aria-hidden="true"/>
+                        </button>
+                    </div>
+                </header>
+
+                <div class="ft_digest_preview_body">
+                    <div t-if="state.loadingPreview" class="ft_digest_preview_state">
+                        <i class="fa fa-spinner fa-spin fa-2x" aria-hidden="true"/>
+                        <span>Loading mail preview...</span>
+                    </div>
+                    <div t-elif="state.previewError" class="ft_digest_preview_alert">
+                        <i class="fa fa-exclamation-triangle" aria-hidden="true"/>
+                        <span t-esc="state.previewError"/>
+                    </div>
+                    <div t-elif="state.preview and state.preview.body_html" class="ft_digest_preview_paper">
+                        <iframe
+                            class="ft_digest_preview_frame"
+                            sandbox="allow-popups allow-popups-to-escape-sandbox"
+                            t-att-srcdoc="previewSrcDoc"
+                            title="Daily Insight Mail Document Preview"/>
+                    </div>
+                    <div t-else="" class="ft_digest_preview_alert">
+                        <i class="fa fa-info-circle" aria-hidden="true"/>
+                        <span t-esc="(state.preview and state.preview.error) or 'No mail document body was generated for this report instance.'"/>
+                    </div>
+                </div>
+            </t>
+        </div>
+    </t>
+</templates>

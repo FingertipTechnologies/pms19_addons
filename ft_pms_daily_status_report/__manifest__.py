@@ -37,8 +37,6 @@
     #   start; resource plan per week Working Days, W labels, AMC /
     #   Implementation split; timesheet split into submitted / approved /
     #   approved by PM with two decimals.
-    # 19.0.4.12.0 the daily cron sends the e-mails itself instead of leaving
-    #   them to the hourly mail queue, and runs before the other due jobs.
     'version': '19.0.4.12.0',
     'summary': 'Daily insight e-mails: Implementation, Support, Development, '
                'QA, Sales, Trainee, Marketing and Resource Plan',
@@ -46,6 +44,7 @@
     'author': 'Fingertip',
     'license': 'LGPL-3',
     'depends': [
+        'web',
         'project',
         'mail',
         'hr_timesheet',
@@ -75,6 +74,14 @@
         'wizard/daily_report_wizard_views.xml',
         'views/res_config_settings_views.xml',
     ],
+    'assets': {
+        'web.assets_backend': [
+            'ft_pms_daily_status_report/static/src/digest/daily_digest_overlay.scss',
+            'ft_pms_daily_status_report/static/src/digest/daily_digest_service.js',
+            'ft_pms_daily_status_report/static/src/digest/daily_digest_overlay.js',
+            'ft_pms_daily_status_report/static/src/digest/daily_digest_overlay.xml',
+        ],
+    },
     'post_init_hook': 'post_init_hook',
     'installable': True,
     'application': False,
