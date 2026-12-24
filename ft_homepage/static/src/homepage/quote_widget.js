@@ -132,8 +132,10 @@ export class FtAnnouncementsPanel extends FtHomepageContent {
 }
 
 function isHomepageRootRoute() {
-    const path = (window.location.pathname || "").replace(/\/+$/, "");
-    if (path !== "/odoo" && path !== "/web") {
+    // Support custom backend root prefixes from ta_remove_odoo_url (e.g. /fingertip)
+    // as well as standard /odoo and /web; deep links have >= 2 path segments.
+    const segments = (window.location.pathname || "").split("/").filter(Boolean);
+    if (segments.length > 1) {
         return false;
     }
     const searchParams = new URLSearchParams(window.location.search || "");

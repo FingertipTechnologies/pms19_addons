@@ -13,13 +13,15 @@ function storageKey() {
 }
 
 function isHomepageRoute() {
-    const path = (window.location.pathname || "").replace(/\/+$/, "");
-    if (path !== "/odoo" && path !== "/web") {
+    // Support custom backend root prefixes from ta_remove_odoo_url (e.g. /fingertip)
+    // as well as standard /odoo and /web; deep links have >= 2 path segments.
+    const segments = (window.location.pathname || "").split("/").filter(Boolean);
+    if (segments.length > 1) {
         return false;
     }
     const searchParams = new URLSearchParams(window.location.search || "");
     const hashParams = new URLSearchParams((window.location.hash || "").replace(/^#/, ""));
-    for (const key of ["action", "menu_id", "model", "id"]) {
+    for (const key of ["action", "menu_id", "model", "id", "resId"]) {
         if (searchParams.get(key) || hashParams.get(key)) {
             return false;
         }
