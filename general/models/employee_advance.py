@@ -21,12 +21,15 @@ class EmployeeAdvance(models.Model):
         string="Advance Amount", required=True, tracking=True)
     purpose = fields.Text(string="Purpose", required=True)
 
-    # One advance, many claims. Adjusted Amount is what the linked claims
-    # actually used of it (each claim's Advance Used = min(total, advance
-    # paid), rejected claims count nothing), capped at the advance; the
-    # balance is what is still available for the employee's next claim.
-    claim_ids = fields.One2many(
-        'employee.expense.claim', 'advance_id',
+    # Many advances, many claims. Adjusted Amount is what the linked claims
+    # actually consume from this advance using FIFO allocation (oldest
+    # advance first, rejected claims count nothing), capped at the advance;
+    # the balance is what is still available for the employee's next claim.
+    claim_ids = fields.Many2many(
+        'employee.expense.claim',
+        'employee_advance_expense_claim_rel',
+        'advance_id',
+        'claim_id',
         string="Related Expense Claims",
         help="Claims adjusted against this advance.")
     claim_count = fields.Integer(compute='_compute_balance')
@@ -65,13 +68,49 @@ class EmployeeAdvance(models.Model):
                     'pms.employee.advance') or _('New')
         return super().create(vals_list)
 
-    @api.depends('claim_ids.advance_used', 'advance_amount')
+    @api.depends(
+        'claim_ids.advance_used',
+        'claim_ids.advance_ids',
+        'claim_ids.claim_date',
+        'advance_amount',
+        'advance_date',
+    )
     def _compute_balance(self):
+        # Expand connected component of advances <-> claims so multi-advance
+        # claims always allocate FIFO consistently without double-counting.
+        all_advances = self
+        all_claims = self.env['employee.expense.claim']
+        frontier = self
+        while frontier:
+            claims = frontier.mapped('claim_ids')
+            new_advances = claims.mapped('advance_ids') - all_advances
+            all_claims |= claims
+            all_advances |= new_advances
+            frontier = new_advances
+        remaining = {adv.id: adv.advance_amount or 0.0 for adv in all_advances}
+        used_by_adv = {adv.id: 0.0 for adv in all_advances}
+
+        today = fields.Date.context_today(self)
+        for claim in all_claims.sorted(
+                key=lambda c: (c.claim_date or today, c.id or 0)):
+            to_allocate = claim.advance_used or 0.0
+            if to_allocate <= 0:
+                continue
+            linked = claim.advance_ids.sorted(
+                key=lambda a: (a.advance_date or today, a.id or 0))
+            for adv in linked:
+                avail = remaining.get(adv.id, 0.0)
+                if avail <= 0 or to_allocate <= 0:
+                    continue
+                take = min(avail, to_allocate)
+                used_by_adv[adv.id] += take
+                remaining[adv.id] = avail - take
+                to_allocate -= take
+
         for rec in self:
-            used = sum(rec.claim_ids.mapped('advance_used'))
             advance = rec.advance_amount or 0.0
             rec.claim_count = len(rec.claim_ids)
-            rec.adjusted_amount = min(used, advance)
+            rec.adjusted_amount = min(used_by_adv.get(rec.id, 0.0), advance)
             rec.balance_amount = advance - rec.adjusted_amount
             if advance and rec.balance_amount <= 0:
                 rec.status = 'closed'

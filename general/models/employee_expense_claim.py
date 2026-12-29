@@ -103,16 +103,20 @@ class EmployeeExpenseClaim(models.Model):
 
     remarks = fields.Text(string="Remarks")
 
-    # Advance link. One advance may be adjusted by several claims; a claim
-    # draws on one advance. Advance Paid is prefilled with the employee's
-    # available advance balance (sum over their open advances) and stays
-    # editable; Advance Used is the part of it this claim actually consumes,
-    # which the advance sums into its Adjusted Amount.
-    advance_id = fields.Many2one(
-        'employee.advance', string="Advance Adjusted", index=True,
-        domain="[('employee', '=', employee)]",
-        help="Advance this claim is adjusted against. Prefilled with the "
-             "employee's oldest open advance.")
+    # Advance link. Many advances may be adjusted by many claims.
+    # Advance Paid is prefilled with the employee's available advance balance
+    # (sum over their open advances) and stays editable; Advance Used is the
+    # part of it this claim actually consumes, allocated FIFO across the
+    # selected advances.
+    advance_ids = fields.Many2many(
+        'employee.advance',
+        'employee_advance_expense_claim_rel',
+        'claim_id',
+        'advance_id',
+        string="Advance Adjusted",
+        domain="[('employee', '=', employee), ('company_id', '=', company_id)]",
+        help="Advances this claim is adjusted against. Prefilled with the "
+             "employee's open advances.")
     advance_used = fields.Monetary(
         string="Advance Used", currency_field='currency_id',
         compute='_compute_advance_used', store=True,
@@ -146,19 +150,19 @@ class EmployeeExpenseClaim(models.Model):
                     'ir.sequence'].next_by_code(
                     'pms.employee.expense.claim') or _('New')
             if vals.get('employee') and 'advance_paid' not in vals \
-                    and not vals.get('advance_id'):
+                    and not vals.get('advance_ids'):
                 advances = self._available_advances(
                     vals['employee'], vals.get('company_id') or self.env.company.id)
                 if advances:
                     vals['advance_paid'] = sum(advances.mapped('balance_amount'))
-                    vals['advance_id'] = advances[0].id
+                    vals['advance_ids'] = [(6, 0, advances.ids)]
         claims = super().create(vals_list)
-        for claim in claims.filtered(lambda c: c.advance_id and c.advance_paid):
+        for claim in claims.filtered(lambda c: c.advance_ids and c.advance_paid):
             claim.message_post(body=_(
                 "Advance Paid prefilled with the available advance balance "
                 "%(amount)s (%(advance)s).",
                 amount=claim.currency_id.format(claim.advance_paid),
-                advance=claim.advance_id.advance_number))
+                advance=', '.join(claim.advance_ids.mapped('advance_number'))))
         return claims
 
     @api.model
@@ -181,7 +185,40 @@ class EmployeeExpenseClaim(models.Model):
                 advances = self._available_advances(
                     claim.employee.id, (claim.company_id or self.env.company).id)
             claim.advance_paid = sum(advances.mapped('balance_amount'))
-            claim.advance_id = advances[:1]
+            claim.advance_ids = advances
+
+    @api.onchange('advance_ids')
+    def _onchange_advance_ids(self):
+        """Update Advance Paid when selected advances change."""
+        for claim in self:
+            real_advances = claim.advance_ids._origin.exists()
+            if not real_advances:
+                claim.advance_paid = 0.0
+                continue
+            origin_id = claim._origin.id
+            if not origin_id:
+                claim.advance_paid = sum(real_advances.mapped('balance_amount'))
+                continue
+            # Use persisted _origin records so NewId wrappers never prevent
+            # excluding this claim's own current allocation.
+            other_claims = real_advances.mapped('claim_ids').filtered(
+                lambda c: c.id != origin_id)
+            all_advs = real_advances | other_claims.mapped('advance_ids')
+            remaining = {adv.id: adv.advance_amount or 0.0 for adv in all_advs}
+            today = fields.Date.context_today(claim)
+            for oc in other_claims.sorted(key=lambda c: (c.claim_date or today, c.id)):
+                to_alloc = oc.advance_used or 0.0
+                if to_alloc <= 0:
+                    continue
+                for adv in oc.advance_ids.sorted(key=lambda a: (a.advance_date or today, a.id)):
+                    avail = remaining.get(adv.id, 0.0)
+                    if avail <= 0 or to_alloc <= 0:
+                        continue
+                    take = min(avail, to_alloc)
+                    remaining[adv.id] = avail - take
+                    to_alloc -= take
+            claim.advance_paid = sum(
+                remaining.get(adv.id, 0.0) for adv in real_advances)
 
     @api.depends('total_amount', 'advance_paid', 'approval_status')
     def _compute_advance_used(self):
@@ -348,7 +385,7 @@ class EmployeeExpenseClaim(models.Model):
         locked_fields = {
             'expense_line_ids',
             'advance_paid',
-            'advance_id',
+            'advance_ids',
             'advance_used',
             'total_amount',
             'balance_with_employee',

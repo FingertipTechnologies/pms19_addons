@@ -104,7 +104,7 @@
                 <field name="approved_amount" optional="hide"/>
                 <field name="paid_amount" optional="hide"/>
                 <field name="advance_used" optional="hide"/>
-                <field name="advance_id" optional="hide"/>
+                <field name="advance_ids" widget="many2many_tags" optional="hide"/>
                 <field name="currency_id" invisible="1"/>
                 <field name="approval_status" widget="badge"/>
                 <field name="payment_status" widget="badge"/>
@@ -148,7 +148,9 @@
                             <field name="total_amount"/>
                             <field name="advance_paid"
                                 readonly="payment_status == 'paid' or approval_status == 'paid' or (approval_status != 'draft' and not is_approver)"/>
-                            <field name="advance_id"
+                            <field name="advance_ids"
+                                widget="many2many_tags"
+                                options="{'no_create': True}"
                                 readonly="payment_status == 'paid' or approval_status == 'paid' or (approval_status != 'draft' and not is_approver)"/>
                             <field name="advance_used"/>
                             <field name="balance_with_employee"/>

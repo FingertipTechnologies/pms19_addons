@@ -38,8 +38,8 @@
                             <field name="currency_id" invisible="1"/>
                             <field name="claim_ids" widget="many2many_tags"
                                    options="{'no_create': True}"
-                                   domain="[('employee', '=', employee), ('approval_status', '!=', 'rejected'), ('advance_id', '=', False)]"
-                                   context="{'default_employee': employee, 'default_advance_id': id}"/>
+                                   domain="[('employee', '=', employee), ('approval_status', '!=', 'rejected')]"
+                                   context="{'default_employee': employee}"/>
                         </group>
                         <group>
                             <field name="adjusted_amount" readonly="1"/>

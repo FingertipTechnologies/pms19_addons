@@ -34,7 +34,10 @@
     # 19.0.1.5.2: a new claim defaults Employee to the logged-in user's
     #   employee, and Department follows the employee (still editable).
     # 19.0.1.6.0: add Comp Off model, views, security, and General menu item.
-    'version': '19.0.1.6.0',
+    # 19.0.1.7.0: allow selecting multiple advances on an Expense Claim
+    #   (advance_id Many2one -> advance_ids Many2many tags with FIFO balance
+    #   allocation). Migration copies existing links to the relation table.
+    'version': '19.0.1.7.0',
     'category': 'Human Resources',
     'summary': 'Asset Management, Expense Management and Recruitment',
     'description': """
