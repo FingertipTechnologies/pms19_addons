@@ -3,6 +3,22 @@ from odoo.exceptions import UserError
 
 # What the ERP is sent; a change of one of these queues the employee again.
 SHARED = ('name', 'ft_employee_code', 'company_id', 'work_email', 'date_of_joining', 'department_id', 'parent_id')
+# Details with the same meaning on both sides: {ERP key: PMS fields, the first filled one is sent}.
+DETAILS = {
+    **{name: (name,) for name in (
+        'job_title', 'mobile_phone', 'work_phone', 'legal_name', 'employee_type', 'birthday', 'place_of_birth', 'sex', 'marital',
+        'spouse_complete_name', 'spouse_birthdate', 'children', 'private_street2', 'emergency_contact', 'identification_id',
+        'ssnid', 'passport_id', 'passport_expiration_date', 'permit_no', 'visa_no', 'visa_expire',
+        'work_permit_expiration_date', 'certificate', 'study_field', 'study_school', 'private_car_plate',
+        'distance_home_work', 'distance_home_work_unit', 'father_name')},
+    'private_street': ('present_address', 'private_street'), 'private_city': ('present_district', 'private_city'),
+    'private_zip': ('present_pin_code', 'private_zip'), 'private_phone': ('present_mobile', 'private_phone'),
+    'private_email': ('present_email', 'private_email'), 'emergency_phone': ('emergency_contact_no', 'emergency_phone'),
+    'pan': ('pan_no',), 'uan': ('uan_pf_no',), 'aadhar': ('aadhar_no',),
+}
+RELATED = ('job_id', 'coach_id', 'work_location_id', 'country_id', 'country_of_birth', 'present_state', 'private_state_id',
+           'private_country_id')
+SHARED += RELATED + tuple({name for names in DETAILS.values() for name in names})
 HR = 'hr.group_hr_user'
 
 
@@ -50,14 +66,14 @@ class HrEmployee(models.Model):
 
     def _ft_link_erp(self):
         """Take the code and HR status of employees the ERP already has,
-        matched on work email (or on the code). Nothing is sent or changed
-        there. Returns the employees linked."""
+        matched on work email (or on the code). The ERP only notes the record ID,
+        and the joining date if it has none. Returns the employees linked."""
         linked = self.sudo().browse()
         for company, group in self.sudo().grouped('company_id').items():
             by_id = {employee.id: employee for employee in group}
             data = self.env['ft.erp.client']._call('employee_lookup', {'company': company.name, 'employees': [{
                 'key': e.id, 'code': e.ft_employee_code or '', 'email': e.work_email or '', 'name': e.name,
-                'pms_employee_id': e.id} for e in group]})
+                'pms_employee_id': e.id, 'joining_date': str(e.date_of_joining or '')} for e in group]})
             for row in data['employees']:
                 employee, code = by_id[row['key']], row['employee_code']
                 if code and not employee.ft_employee_code:
@@ -106,6 +122,20 @@ class HrEmployee(models.Model):
         return self._ft_notify(_('%(ready)s employees will be sent in a few minutes. %(missing)s have no code yet.',
                                  ready=len(ready), missing=len(self - ready)))
 
+    def _ft_erp_details(self):
+        self.ensure_one()
+        details = {}
+        for key, names in DETAILS.items():
+            value = next((self[name] for name in names if self[name]), '')
+            details[key] = value if isinstance(value, int) else str(value)
+        state = self.present_state or self.private_state_id
+        details.update({
+            'job': self.job_id.name or '', 'coach_code': self.coach_id.ft_employee_code or '',
+            'work_location': self.work_location_id.name or '', 'nationality': self.country_id.code or '',
+            'country_of_birth': self.country_of_birth.code or '', 'private_state': state.code or '',
+            'private_country': (state.country_id or self.private_country_id).code or ''})
+        return details
+
     def _ft_send_erp(self):
         for employee in self.sudo():
             if not employee.ft_employee_code:
@@ -115,12 +145,15 @@ class HrEmployee(models.Model):
                 'pms_employee_id': employee.id, 'name': employee.name, 'work_email': employee.work_email or '',
                 'joining_date': str(employee.date_of_joining or ''),
                 'department': employee.department_id.name or '', 'manager_code': employee.parent_id.ft_employee_code or '',
+                'details': employee._ft_erp_details(),
             }
             try:
                 result = self.env['ft.erp.client']._call('employee_upsert', payload)
             except UserError as exc:
                 employee.ft_erp_error = str(exc)
                 continue
+            if result.get('skipped'):
+                employee.message_post(body=_('Not accepted by the ERP (invalid, or used by another employee): %s', ', '.join(result['skipped'])))
             employee.write({
                 'ft_erp_queued': False, 'ft_erp_employee_id': result['erp_employee_id'], 'ft_erp_status': result['hr_status'],
                 'ft_erp_error': _('The manager is not in the ERP yet; sent again automatically.') if result.get('manager_missing') else False})

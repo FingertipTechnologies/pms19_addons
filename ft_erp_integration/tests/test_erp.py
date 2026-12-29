@@ -55,6 +55,24 @@ class TestErp(TransactionCase):
         self.assertEqual(len([a for a, p in self.calls if a == 'employee_upsert']), sent, 'waiting only asks')
         self.assertEqual(self.employee.ft_erp_status, 'ready')
 
+    def test_employee_details(self):
+        self.employee._ft_send_erp()
+        self.assertFalse(self.employee.ft_erp_queued)
+        job = self.env['hr.job'].create({'name': 'ZE Job'})
+        for vals, key, expected in (
+                ({'job_id': job.id}, 'job', 'ZE Job'), ({'mobile_phone': '+91 90000 00001'}, 'mobile_phone', '+91 90000 00001'),
+                ({'private_phone': '1'}, 'private_phone', '1'), ({'present_mobile': '9000000002'}, 'private_phone', '9000000002'),
+                ({'birthday': '1990-02-03'}, 'birthday', '1990-02-03'), ({'pan_no': 'ZZZPZ9999Z'}, 'pan', 'ZZZPZ9999Z'),
+                ({'coach_id': self.manager.id}, 'coach_code', 'ZM1')):
+            self.employee.write(vals)
+            self.assertTrue(self.employee.ft_erp_queued, vals)
+            self.employee._ft_send_erp()
+            self.assertEqual(self.calls[-1][1]['details'][key], expected)
+        self.answers['employee_upsert'] = {'erp_employee_id': 9, 'hr_status': 'ready', 'skipped': ['PAN']}
+        self.employee._ft_send_erp()
+        self.assertFalse(self.employee.ft_erp_error, 'not sent again and again')
+        self.assertIn('PAN', self.employee.message_ids[0].body)
+
     def test_get_codes(self):
         new = self.env['hr.employee'].create([{'name': n, 'work_email': n + '@example.com'} for n in ('zc1', 'zc2', 'zc3')])
         answer = lambda e, code, hint='': {'key': e.id, 'employee_code': code, 'erp_employee_id': 70, 'hr_status': 'pending_hr', 'suggestion': hint}
