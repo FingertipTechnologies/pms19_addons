@@ -63,6 +63,8 @@ class TestErp(TransactionCase):
                 ({'job_id': job.id}, 'job', 'ZE Job'), ({'mobile_phone': '+91 90000 00001'}, 'mobile_phone', '+91 90000 00001'),
                 ({'private_phone': '1'}, 'private_phone', '1'), ({'present_mobile': '9000000002'}, 'private_phone', '9000000002'),
                 ({'birthday': '1990-02-03'}, 'birthday', '1990-02-03'), ({'pan_no': 'ZZZPZ9999Z'}, 'pan', 'ZZZPZ9999Z'),
+                ({'bank_account_number': '999000111222'}, 'bank_account', '999000111222'),
+                ({'bank_ifsc': 'ZZZB0009991'}, 'bank_ifsc', 'ZZZB0009991'), ({'bank_name': 'Test Bank'}, 'bank_name', 'Test Bank'),
                 ({'coach_id': self.manager.id}, 'coach_code', 'ZM1')):
             self.employee.write(vals)
             self.assertTrue(self.employee.ft_erp_queued, vals)

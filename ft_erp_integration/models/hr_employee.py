@@ -15,6 +15,7 @@ DETAILS = {
     'private_zip': ('present_pin_code', 'private_zip'), 'private_phone': ('present_mobile', 'private_phone'),
     'private_email': ('present_email', 'private_email'), 'emergency_phone': ('emergency_contact_no', 'emergency_phone'),
     'pan': ('pan_no',), 'uan': ('uan_pf_no',), 'aadhar': ('aadhar_no',),
+    'bank_account': ('bank_account_number',), 'bank_ifsc': ('bank_ifsc',), 'bank_name': ('bank_name',),
 }
 RELATED = ('job_id', 'coach_id', 'work_location_id', 'country_id', 'country_of_birth', 'present_state', 'private_state_id',
            'private_country_id')
